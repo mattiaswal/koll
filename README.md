@@ -12,7 +12,7 @@ Needs Go and Node.js.
 
     make
     ./koll            # serves http://127.0.0.1:8080, project in network.json
-    ./koll -sim       # ten simulated switches, nothing saved
+    ./koll -sim       # ten simulated switches with hosts, nothing saved
 
 Add one device by address. Its credentials are tried on every LLDP
 neighbor it reports, and on theirs, so one device usually brings in the
@@ -33,8 +33,9 @@ warning colour.
 
 ## VLAN between two ports
 
-Press New VLAN, click the switch at one end and pick its port, do the
-same at the other end, and give a VLAN ID. Preview shows the path and
+Press New VLAN and click the two ends, then give a VLAN ID. An end is
+either a host on the map, where the tool knows which switch port it sits
+on, or a switch, where you pick the port yourself. Preview shows the path and
 what changes on each switch. A picked port becomes an untagged access
 port. If you pick the uplink, the port towards the other end, the VLAN
 just arrives tagged on it and no access port is set. Every link between

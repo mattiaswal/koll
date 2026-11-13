@@ -251,8 +251,8 @@ func TestVLANLongPath(t *testing.T) {
 			ids[node.Label] = node.ID
 		}
 	}
-	if len(ids) != 10 {
-		t.Fatalf("spread found %d devices, want 10", len(ids))
+	if len(ids) != 10 || len(g.Nodes) != 16 {
+		t.Fatalf("got %d devices and %d nodes, want 10 and 16 with the hosts", len(ids), len(g.Nodes))
 	}
 
 	var res struct {

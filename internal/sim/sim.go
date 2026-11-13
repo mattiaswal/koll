@@ -20,6 +20,7 @@ const (
 
 type Network struct {
 	Devices []*Device
+	hosts   int
 }
 
 type Device struct {
@@ -78,6 +79,15 @@ func (n *Network) Link(a *Device, ap string, b *Device, bp string) {
 	b.peers[bp] = peer{a, ap}
 }
 
+// Host plugs an end device, such as a PC, into a switch port. It shows
+// up through LLDP only. It has no RESTCONF and no management address,
+// so it can never be managed.
+func (n *Network) Host(name string, sw *Device, port string) {
+	n.hosts++
+	h := &Device{Name: name, index: 100 + n.hosts}
+	sw.peers[port] = peer{h, "eth0"}
+}
+
 // Wifi puts station sta on an access point on ap. Both get a wlan0
 // port, which also carries LLDP so the station can be found.
 func (n *Network) Wifi(ap, sta *Device, ssid string) {
@@ -112,6 +122,9 @@ func DemoWifi() *Network {
 //	access3    access4 ~wifi~ remote1
 //	  |
 //	access5
+//
+// Every access switch has a host or two plugged in, to have real ends
+// to connect.
 func Lab() *Network {
 	n := New()
 	sw := map[string]*Device{}
@@ -128,6 +141,13 @@ func Lab() *Network {
 	n.Link(sw["access3"], "e2", sw["access5"], "e1")
 	n.Link(sw["access2"], "e2", sw["access4"], "e1")
 	n.Wifi(sw["access4"], n.Add("remote1", 4), "backhaul")
+
+	n.Host("pc1", sw["access1"], "e5")
+	n.Host("pc2", sw["access2"], "e5")
+	n.Host("camera1", sw["access3"], "e5")
+	n.Host("pc3", sw["access4"], "e5")
+	n.Host("pc4", sw["access5"], "e5")
+	n.Host("printer1", sw["access5"], "e6")
 	return n
 }
 

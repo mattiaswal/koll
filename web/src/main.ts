@@ -196,7 +196,12 @@ function render(t: api.Topology) {
 function markPath() {
   cy.elements().removeClass("path");
   if (!vlan) return;
-  for (const e of [vlan.a, vlan.b]) if (e) cy.getElementById(e.node).addClass("path");
+  for (const e of [vlan.a, vlan.b]) {
+    if (!e) continue;
+    cy.getElementById(e.node).addClass("path");
+    const host = hostOf(e);
+    if (host) cy.getElementById(host.node).union(cy.getElementById(host.edge)).addClass("path");
+  }
   const nodes = vlan.plan?.devices ?? vlan.route?.hops ?? [];
   const links = vlan.plan?.links ?? vlan.route?.links ?? [];
   for (const d of nodes) cy.getElementById(d.node).addClass("path");
@@ -250,7 +255,40 @@ function peers(id: string) {
   return out;
 }
 
-const endLabel = (e: api.End) => `${topo.nodes.find((n) => n.id === e.node)?.label ?? e.node} ${e.port}`;
+// hostOf finds the unmanaged device plugged into a switch port, if
+// LLDP has seen one.
+function hostOf(e: api.End) {
+  const same = (x: api.End) => x.node === e.node && x.port === e.port;
+  const i = topo.links.findIndex((l) => (same(l.a) && !managed(l.b.node)) || (same(l.b) && !managed(l.a.node)));
+  if (i < 0) return null;
+  const l = topo.links[i];
+  return { edge: `l${i}`, node: same(l.a) ? l.b.node : l.a.node };
+}
+const managed = (id: string) => topo.nodes.find((n) => n.id === id)?.managed ?? false;
+const nodeLabel = (id: string) => topo.nodes.find((n) => n.id === id)?.label ?? id;
+
+function endLabel(e: api.End) {
+  const host = hostOf(e);
+  return (host ? `${nodeLabel(host.node)} on ` : "") + `${nodeLabel(e.node)} ${e.port}`;
+}
+
+// switchPort is where an unmanaged device is plugged in, when that is
+// exactly one known port on a managed switch.
+function switchPort(id: string): api.End | null {
+  const ends = topo.links
+    .filter((l) => l.a.node === id || l.b.node === id)
+    .map((l) => (l.a.node === id ? l.b : l.a))
+    .filter((e) => managed(e.node) && e.port);
+  return ends.length === 1 ? ends[0] : null;
+}
+
+// In VLAN mode a click on a host picks it as an end right away.
+cy.on("tap", "node", (ev) => {
+  const id = ev.target.id();
+  if (!vlan || managed(id)) return;
+  const e = switchPort(id);
+  if (e && ![vlan.a, vlan.b].some((x) => x?.node === e.node && x.port === e.port)) pick(e);
+});
 
 function vlanRequest(): api.VlanRequest | null {
   const vid = Number(vlan?.vid);
@@ -331,7 +369,7 @@ function renderVlan() {
       ["End B", v.b ? endLabel(v.b) : "not picked"],
     ]),
   );
-  if (!v.a || !v.b) box.append(el("p", "Click a switch on the map, then Pick on the port to use.", "hint"));
+  if (!v.a || !v.b) box.append(el("p", "Click a host on the map to use it as an end. Or click a switch, then Pick on the port to use.", "hint"));
   else if (v.route && !v.plan) {
     const between = v.route.hops.slice(1, -1).map((h) => topo.nodes.find((n) => n.id === h.node)?.label ?? h.node);
     box.append(
