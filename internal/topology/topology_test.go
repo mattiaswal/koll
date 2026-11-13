@@ -144,6 +144,32 @@ func TestWifiLink(t *testing.T) {
 	}
 }
 
+// The lab has a management network on every switch, a routed link
+// between the cores and a network only core1 is on. IPv4 sorts first.
+func TestNets(t *testing.T) {
+	n := sim.Lab()
+	n.Start()
+	defer n.Close()
+
+	var devs []topology.Device
+	for _, d := range n.Devices {
+		devs = append(devs, topology.Device{ID: d.Name, Info: probe(t, d)})
+	}
+	g := topology.Build(devs)
+	want := map[string]int{"10.0.0.0/24": 10, "192.168.100.0/30": 2, "203.0.113.0/29": 1, "2001:db8:0:1::/64": 10}
+	if len(g.Nets) != len(want) || g.Nets[0].Prefix != "10.0.0.0/24" || g.Nets[3].Prefix != "2001:db8:0:1::/64" {
+		t.Fatalf("nets: %+v", g.Nets)
+	}
+	for _, net := range g.Nets {
+		if len(net.Members) != want[net.Prefix] {
+			t.Errorf("%s has %d members, want %d", net.Prefix, len(net.Members), want[net.Prefix])
+		}
+	}
+	if m := g.Nets[1].Members[0]; m.Node != "core1" || m.Port != "e8" || m.Address != "192.168.100.1" {
+		t.Errorf("first member of the routed link: %+v", m)
+	}
+}
+
 // A VLAN that only one end has does not pass the link and is flagged.
 func TestLinkVLANMismatch(t *testing.T) {
 	sw := func(name, peer string, vlans ...device.PortVLAN) topology.Device {

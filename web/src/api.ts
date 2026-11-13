@@ -9,6 +9,12 @@ export interface Interface {
   stp?: string;
   vlans?: { vid: number; tagged: boolean }[];
   wifi?: { mode: string; ssid?: string; bssid?: string; peers?: unknown[] };
+  addresses?: string[];
+}
+
+export interface Net {
+  prefix: string;
+  members: { node: string; port: string; address: string }[];
 }
 
 // Radio is a wifi link as one end sees it, signal in dBm and speeds in
@@ -66,6 +72,7 @@ export interface Pos {
 export interface Topology {
   nodes: Node[];
   links: Link[];
+  nets: Net[];
   layout: Record<string, Pos>;
 }
 

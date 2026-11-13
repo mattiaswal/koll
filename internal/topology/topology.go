@@ -3,6 +3,7 @@
 package topology
 
 import (
+	"net/netip"
 	"sort"
 	"strings"
 
@@ -68,13 +69,72 @@ type LinkVLAN struct {
 type Graph struct {
 	Nodes []Node `json:"nodes"`
 	Links []Link `json:"links"`
+	Nets  []Net  `json:"nets"`
+}
+
+// Net is one IP network and the interfaces that have an address in it.
+type Net struct {
+	Prefix  string      `json:"prefix"`
+	Members []NetMember `json:"members"`
+}
+
+type NetMember struct {
+	Node    string `json:"node"`
+	Port    string `json:"port"`
+	Address string `json:"address"`
+}
+
+// nets groups the addresses of all devices by network. Loopback and
+// link-local addresses say nothing about the network and are left out,
+// and so are host addresses, a /32 or /128.
+func nets(devs []Device) []Net {
+	by := map[netip.Prefix]*Net{}
+	var order []netip.Prefix
+	for _, d := range devs {
+		if d.Info == nil {
+			continue
+		}
+		for _, i := range d.Info.Interfaces {
+			for _, a := range i.Addresses {
+				p, err := netip.ParsePrefix(a)
+				if err != nil {
+					continue
+				}
+				ip := p.Addr()
+				if ip.IsLoopback() || ip.IsLinkLocalUnicast() || p.Bits() == ip.BitLen() {
+					continue
+				}
+				n := p.Masked()
+				if by[n] == nil {
+					by[n] = &Net{Prefix: n.String()}
+					order = append(order, n)
+				}
+				by[n].Members = append(by[n].Members, NetMember{Node: d.ID, Port: i.Name, Address: ip.String()})
+			}
+		}
+	}
+	sort.Slice(order, func(a, b int) bool {
+		x, y := order[a], order[b]
+		if x.Addr().Is4() != y.Addr().Is4() {
+			return x.Addr().Is4()
+		}
+		if c := x.Addr().Compare(y.Addr()); c != 0 {
+			return c < 0
+		}
+		return x.Bits() < y.Bits()
+	})
+	out := []Net{}
+	for _, n := range order {
+		out = append(out, *by[n])
+	}
+	return out
 }
 
 // Build matches LLDP neighbors against the managed devices. A neighbor
 // that is not managed becomes an unmanaged node, so the user can see it
 // and add it.
 func Build(devs []Device) *Graph {
-	g := &Graph{Nodes: []Node{}, Links: []Link{}}
+	g := &Graph{Nodes: []Node{}, Links: []Link{}, Nets: nets(devs)}
 
 	byMAC := map[string]string{}  // any MAC of a device -> device ID
 	byName := map[string]string{} // hostname -> device ID

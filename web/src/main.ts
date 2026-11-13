@@ -4,7 +4,21 @@ import * as api from "./api";
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-let topo: api.Topology = { nodes: [], links: [], layout: {} };
+let topo: api.Topology = { nodes: [], links: [], nets: [], layout: {} };
+let selectedNet: string | null = null;
+
+// netLabel is the lines under a device name on the map: its IPv4
+// networks, cut short when there are many.
+function netLabel(id: string) {
+  const mine = topo.nets.filter((n) => !n.prefix.includes(":") && n.members.some((m) => m.node === id)).map((n) => n.prefix);
+  return mine.length > 3 ? [...mine.slice(0, 2), `+${mine.length - 2} more`] : mine;
+}
+
+function markNet() {
+  cy.nodes().removeClass("net");
+  const net = topo.nets.find((n) => n.prefix === selectedNet);
+  for (const m of net?.members ?? []) cy.getElementById(m.node).addClass("net");
+}
 let selected: string | null = null;
 let selectedLink: string | null = null;
 
@@ -72,6 +86,8 @@ function applyStyle() {
         label: "data(label)",
         "text-valign": "bottom",
         "text-margin-y": 6,
+        "text-wrap": "wrap",
+        "line-height": 1.25,
         "font-size": 12,
         color: css("--text"),
         "background-color": css("--surface"),
@@ -81,6 +97,7 @@ function applyStyle() {
     },
     { selector: "node.error", style: { "border-color": css("--bad") } },
     { selector: "node.unmanaged", style: { "border-color": css("--muted"), "border-style": "dashed" } },
+    { selector: "node.net", style: { "background-color": css("--ok") } },
     { selector: "node.path", style: { "background-color": css("--accent"), "border-color": css("--accent") } },
     { selector: "node:selected", style: { "border-color": css("--text"), "border-width": 4 } },
     {
@@ -138,7 +155,7 @@ function render(t: api.Topology) {
     cy.add(
       t.nodes.map((n) => ({
         group: "nodes" as const,
-        data: { id: n.id, label: n.label },
+        data: { id: n.id, label: [n.label, ...netLabel(n.id)].join("\n") },
         position: pos.get(n.id),
         classes: !n.managed ? "unmanaged" : n.error ? "error" : "",
       })),
@@ -187,6 +204,8 @@ function render(t: api.Topology) {
   const edge = cy.edges().filter((e) => e.data("key") === selectedLink);
   if (selectedLink && edge.nonempty()) edge.select();
   else selectedLink = null;
+  if (!topo.nets.some((n) => n.prefix === selectedNet)) selectedNet = null;
+  markNet();
   markPath();
   renderPanel();
 }
@@ -516,6 +535,38 @@ function renderLink(panel: HTMLElement, l: api.Link) {
   if (l.mismatch) panel.append(el("p", "The ends do not agree. Only VLANs set the same way on both ends pass.", "warn"));
 }
 
+// renderNets is the overview shown with nothing selected: every IP
+// network and the devices on it. A click on a network marks its
+// devices on the map and lists their addresses.
+function renderNets(panel: HTMLElement) {
+  panel.append(el("p", "Select a device or a link on the map.", "hint"));
+  if (topo.nets.length === 0) return;
+  panel.append(el("h2", "IP networks"));
+  const table = el("table");
+  const head = el("tr");
+  head.append(el("th", "Network"), el("th", "Devices"));
+  table.append(head);
+  for (const n of topo.nets) {
+    const open = n.prefix === selectedNet;
+    const tr = el("tr", undefined, "pick" + (open ? " open" : ""));
+    const names = [...new Set(n.members.map((m) => nodeLabel(m.node)))];
+    tr.append(el("td", n.prefix), el("td", open || names.length <= 3 ? names.join(", ") : `${names.length} devices`));
+    tr.onclick = () => {
+      selectedNet = open ? null : n.prefix;
+      markNet();
+      renderPanel();
+    };
+    table.append(tr);
+    if (!open) continue;
+    for (const m of n.members) {
+      const sub = el("tr", undefined, "sub");
+      sub.append(el("td", m.address), el("td", `${nodeLabel(m.node)} ${m.port}`));
+      table.append(sub);
+    }
+  }
+  panel.append(table);
+}
+
 function renderPanel() {
   const panel = $("#panel");
   panel.replaceChildren();
@@ -524,7 +575,10 @@ function renderPanel() {
   const link = topo.links.find((l) => linkKey(l) === selectedLink);
   if (link) renderLink(panel, link);
   const node = topo.nodes.find((n) => n.id === selected);
-  if (!node) return;
+  if (!node) {
+    if (!link) renderNets(panel);
+    return;
+  }
 
   panel.append(el("h2", node.label));
 
@@ -553,6 +607,11 @@ function renderPanel() {
       ["Driver", i && `${i.driver} (${i.modules} YANG modules)`],
     ]),
   );
+  const addrs = (i?.interfaces ?? []).flatMap((p) => (p.addresses ?? []).map((a) => [p.name, a] as [string, string]));
+  if (addrs.length) {
+    panel.append(el("h3", "IP addresses"));
+    panel.append(facts(addrs));
+  }
   if (node.error) panel.append(el("p", node.error, "error"));
 
   if (i) {

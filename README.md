@@ -19,6 +19,13 @@ neighbor it reports, and on theirs, so one device usually brings in the
 whole network. A neighbor that does not accept them shows up dashed on
 the map and can be added with its own credentials.
 
+## IP networks
+
+The addresses on every interface are read and grouped by network. Each
+device on the map lists its IPv4 networks under its name. With nothing
+selected, the side panel lists all networks and who is on them. Click a
+network to mark its devices on the map.
+
 ## Links
 
 Wired links come from LLDP. Wifi links come from the radio state: an

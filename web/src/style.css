@@ -64,6 +64,9 @@ th { color: var(--muted); font-weight: 500; }
 #vlanbox h2 { margin-bottom: 6px; }
 #panel h3 { font-size: 14px; margin: 10px 0 2px; }
 tr.warn td { color: var(--warn); }
+tr.pick { cursor: pointer; }
+tr.pick:hover td, tr.open td { color: var(--accent); }
+tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
 #vlanbox ul { margin: 0 0 6px; padding-left: 18px; }
 #vlanbox p { margin: 4px 0; }
 #vlanbox input[type=number] { width: 90px; }

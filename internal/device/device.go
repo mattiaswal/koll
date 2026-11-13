@@ -48,6 +48,24 @@ type Interface struct {
 	// operational state.
 	VLANs []PortVLAN `json:"vlans,omitempty"`
 	Wifi  *Wifi      `json:"wifi,omitempty"`
+	// Addresses is the IP addresses on the interface, each with its
+	// prefix length, such as 10.0.0.1/24.
+	Addresses []string `json:"addresses,omitempty"`
+}
+
+type ipOper struct {
+	Address []struct {
+		IP     string `json:"ip"`
+		Prefix int    `json:"prefix-length"`
+	} `json:"address"`
+}
+
+func (o ipOper) addresses() []string {
+	var out []string
+	for _, a := range o.Address {
+		out = append(out, fmt.Sprintf("%s/%d", a.IP, a.Prefix))
+	}
+	return out
 }
 
 // Wifi is the operational state of a wifi interface.
@@ -216,6 +234,8 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 					Duplex string `json:"duplex"`
 				} `json:"ieee802-ethernet-interface:ethernet"`
 				Wifi *wifiOper `json:"infix-interfaces:wifi"`
+				IPv4 ipOper    `json:"ietf-ip:ipv4"`
+				IPv6 ipOper    `json:"ietf-ip:ipv6"`
 			} `json:"interface"`
 		} `json:"ietf-interfaces:interfaces"`
 	}
@@ -246,6 +266,7 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 			STP:        i.BridgePort.STP.CIST.State,
 			VLANs:      vlans[i.Name],
 			Wifi:       i.Wifi.wifi(),
+			Addresses:  append(i.IPv4.addresses(), i.IPv6.addresses()...),
 		}
 		if gbps, err := strconv.ParseFloat(i.Ethernet.Speed, 64); err == nil && gbps > 0 {
 			out.Speed = int(gbps*1000 + 0.5)

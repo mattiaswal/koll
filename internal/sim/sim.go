@@ -79,6 +79,22 @@ func (n *Network) Link(a *Device, ap string, b *Device, bp string) {
 	b.peers[bp] = peer{a, ap}
 }
 
+// Addr puts an IP address such as 10.0.0.1/24 on an interface. A name
+// that is not a port becomes a VLAN interface.
+func (d *Device) Addr(iface, cidr string) {
+	ip, bits, _ := strings.Cut(cidr, "/")
+	var n int
+	fmt.Sscan(bits, &n)
+	if d.ifcfg[iface] == nil {
+		d.ifcfg[iface] = obj{"name": iface, "type": "infix-if-type:vlan"}
+	}
+	fam := "ietf-ip:ipv4"
+	if strings.Contains(ip, ":") {
+		fam = "ietf-ip:ipv6"
+	}
+	merge(d.ifcfg[iface], obj{fam: obj{"address": []any{obj{"ip": ip, "prefix-length": n}}}})
+}
+
 // Host plugs an end device, such as a PC, into a switch port. It shows
 // up through LLDP only. It has no RESTCONF and no management address,
 // so it can never be managed.
@@ -141,6 +157,16 @@ func Lab() *Network {
 	n.Link(sw["access3"], "e2", sw["access5"], "e1")
 	n.Link(sw["access2"], "e2", sw["access4"], "e1")
 	n.Wifi(sw["access4"], n.Add("remote1", 4), "backhaul")
+
+	// One management network on all switches, a routed link between
+	// the cores, and a network that only the first core is on.
+	for i, d := range n.Devices {
+		d.Addr("vlan1", fmt.Sprintf("10.0.0.%d/24", i+1))
+		d.Addr("vlan1", fmt.Sprintf("2001:db8:0:1::%d/64", i+1))
+	}
+	sw["core1"].Addr("e8", "192.168.100.1/30")
+	sw["core2"].Addr("e8", "192.168.100.2/30")
+	sw["core1"].Addr("e7", "203.0.113.2/29")
 
 	n.Host("pc1", sw["access1"], "e5")
 	n.Host("pc2", sw["access2"], "e5")
@@ -267,16 +293,26 @@ func (d *Device) oper(node string) (any, bool) {
 				}
 				o["infix-interfaces:bridge-port"] = port
 			}
+			for _, fam := range []string{"ietf-ip:ipv4", "ietf-ip:ipv6"} {
+				if a, ok := d.ifcfg[p][fam]; ok {
+					o[fam] = a
+				}
+			}
 			ifs = append(ifs, o)
 		}
+		// Bridges and VLAN interfaces exist in config only.
 		for _, c := range d.config() {
-			if t, _ := c["type"].(string); strings.HasSuffix(t, ":bridge") {
-				br := obj{"name": c["name"], "type": t, "oper-status": "up"}
-				if b, ok := c["infix-interfaces:bridge"]; ok {
-					br["infix-interfaces:bridge"] = b
-				}
-				ifs = append(ifs, br)
+			name, _ := c["name"].(string)
+			if name == "lo" || contains(d.Ports, name) {
+				continue
 			}
+			o := obj{"name": name, "type": c["type"], "oper-status": "up"}
+			for _, k := range []string{"infix-interfaces:bridge", "ietf-ip:ipv4", "ietf-ip:ipv6"} {
+				if v, ok := c[k]; ok {
+					o[k] = v
+				}
+			}
+			ifs = append(ifs, o)
 		}
 		return obj{"interface": ifs}, true
 
@@ -323,6 +359,15 @@ func (d *Device) oper(node string) (any, bool) {
 		return obj{"port": ports}, true
 	}
 	return nil, false
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 // config returns the running interface config, sorted by name.
