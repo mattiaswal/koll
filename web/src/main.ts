@@ -382,9 +382,10 @@ function renderPanel() {
       tr.append(el("td", p.name), el("td", p.type), el("td", p.operStatus, p.operStatus === "up" ? "up" : "down"), el("td", peer.get(p.name) ?? ""));
       if (vlan) {
         const td = el("td");
-        // An end is a port with nothing known behind it. Uplinks,
-        // bridges and the loopback are never ends.
-        if (!peer.has(p.name) && p.type !== "loopback" && p.type !== "bridge") {
+        // Any port can be an end, also one with a neighbor, since the
+        // neighbor may be a host. The server refuses a port that the
+        // path itself has to use.
+        if (p.type !== "loopback" && p.type !== "bridge") {
           const picked = [vlan.a, vlan.b].some((e) => e?.node === node.id && e.port === p.name);
           const btn = el("button", picked ? "Picked" : "Pick");
           btn.disabled = picked;
