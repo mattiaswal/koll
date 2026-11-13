@@ -28,6 +28,8 @@ type Device struct {
 	// NoNMDA makes the device answer 404 on /ds, like a server with
 	// RFC 8040 only.
 	NoNMDA bool
+	// Password overrides Pass for this device.
+	Password string
 	// Modules overrides the YANG module list.
 	Modules []string
 
@@ -347,7 +349,11 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `<XRD xmlns='http://docs.oasis-open.org/ns/xri/xrd-1.0'><Link rel='restconf' href='/restconf'/></XRD>`)
 		return
 	}
-	if u, p, ok := r.BasicAuth(); !ok || u != User || p != Pass {
+	pass := Pass
+	if d.Password != "" {
+		pass = d.Password
+	}
+	if u, p, ok := r.BasicAuth(); !ok || u != User || p != pass {
 		fail(w, http.StatusUnauthorized, "access-denied", "bad credentials")
 		return
 	}

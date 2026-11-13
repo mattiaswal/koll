@@ -62,20 +62,82 @@ func (s *Server) ProbeAll(ctx context.Context) {
 	wg.Wait()
 }
 
-func (s *Server) probe(ctx context.Context, d project.Device) {
+func read(ctx context.Context, d project.Device) probe {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
-	var p probe
 	info, err := device.Probe(ctx, restconf.New(d.Address, d.Username, d.Password, d.VerifyTLS))
 	if err != nil {
-		p.err = err.Error()
-	} else {
-		p.info = info
+		return probe{err: err.Error()}
 	}
+	return probe{info: info}
+}
+
+func (s *Server) probe(ctx context.Context, d project.Device) {
+	p := read(ctx, d)
 	s.mu.Lock()
 	s.probes[d.ID] = p
 	s.mu.Unlock()
+}
+
+// Spread tries the credentials of device from on its LLDP neighbors
+// that are not managed yet. Each one that answers is added, and its
+// neighbors are tried in turn. One that does not answer stays on the
+// map as unmanaged, for the user to add with other credentials.
+func (s *Server) Spread(ctx context.Context, from project.Device) {
+	tried := map[string]bool{}
+	queue := []project.Device{from}
+	for len(queue) > 0 {
+		d := queue[0]
+		queue = queue[1:]
+
+		nodes := map[string]topology.Node{}
+		g := s.topology().Graph
+		for _, n := range g.Nodes {
+			nodes[n.ID] = n
+		}
+		var cands []project.Device
+		for _, l := range g.Links {
+			other := l.B.Node
+			if l.B.Node == d.ID {
+				other = l.A.Node
+			} else if l.A.Node != d.ID {
+				continue
+			}
+			n := nodes[other]
+			if n.Managed || n.Address == "" || tried[n.Address] {
+				continue
+			}
+			tried[n.Address] = true
+			cands = append(cands, project.Device{
+				Address: n.Address, Username: d.Username, Password: d.Password, VerifyTLS: d.VerifyTLS,
+			})
+		}
+
+		probes := make([]probe, len(cands))
+		var wg sync.WaitGroup
+		for i, c := range cands {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				probes[i] = read(ctx, c)
+			}()
+		}
+		wg.Wait()
+		for i, c := range cands {
+			if probes[i].info == nil {
+				continue
+			}
+			c, err := s.proj.Add(c)
+			if err != nil {
+				continue
+			}
+			s.mu.Lock()
+			s.probes[c.ID] = probes[i]
+			s.mu.Unlock()
+			queue = append(queue, c)
+		}
+	}
 }
 
 type topologyReply struct {
@@ -139,6 +201,7 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.probe(r.Context(), d)
+	s.Spread(r.Context(), d)
 	reply(w, s.topology())
 }
 

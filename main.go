@@ -27,18 +27,25 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	var seed *project.Device
 	if *demo {
 		n := sim.Demo()
 		n.Start()
 		defer n.Close()
-		seed := project.Device{Address: n.Devices[0].Address(), Username: sim.User, Password: sim.Pass}
-		if _, err := proj.Add(seed); err != nil {
+		d, err := proj.Add(project.Device{Address: n.Devices[0].Address(), Username: sim.User, Password: sim.Pass})
+		if err != nil {
 			log.Fatal(err)
 		}
+		seed = &d
 	}
 
 	s := server.New(proj, web.FS())
-	go s.ProbeAll(context.Background())
+	go func() {
+		s.ProbeAll(context.Background())
+		if seed != nil {
+			s.Spread(context.Background(), *seed)
+		}
+	}()
 
 	log.Printf("serving on http://%s", *listen)
 	log.Fatal(http.ListenAndServe(*listen, s))

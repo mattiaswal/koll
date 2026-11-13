@@ -14,8 +14,10 @@ Needs Go and Node.js.
     ./koll            # serves http://127.0.0.1:8080, project in network.json
     ./koll -sim       # six simulated switches, nothing saved
 
-Add one device by address. Its LLDP neighbors show up dashed on the map
-and can be added with the same credentials from the side panel.
+Add one device by address. Its credentials are tried on every LLDP
+neighbor it reports, and on theirs, so one device usually brings in the
+whole network. A neighbor that does not accept them shows up dashed on
+the map and can be added with its own credentials.
 
 ## VLAN between two ports
 
