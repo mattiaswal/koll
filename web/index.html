@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Koll</title>
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<header>
+  <h1>Koll</h1>
+  <form id="add">
+    <input name="address" placeholder="Address, host[:port]" required>
+    <input name="username" placeholder="User" value="admin" required>
+    <input name="password" placeholder="Password" type="password">
+    <button>Add device</button>
+  </form>
+  <button id="refresh">Refresh</button>
+  <span id="status"></span>
+</header>
+<main>
+  <div id="map"></div>
+  <aside id="panel"></aside>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

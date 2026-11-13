@@ -1,0 +1,200 @@
+// Package topology builds the network graph from what each device
+// reports about its LLDP neighbors.
+package topology
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/mattiaswal/koll/internal/device"
+)
+
+// Device is one managed device as input to Build. Info is nil when the
+// device could not be read.
+type Device struct {
+	ID      string
+	Address string
+	Info    *device.Info
+	Error   string
+}
+
+type Node struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Managed bool   `json:"managed"`
+	// Address is where a managed device is reached. For an unmanaged
+	// neighbor it is the LLDP management address, if it sent one.
+	Address string       `json:"address,omitempty"`
+	Error   string       `json:"error,omitempty"`
+	Info    *device.Info `json:"info,omitempty"`
+}
+
+type End struct {
+	Node string `json:"node"`
+	Port string `json:"port,omitempty"`
+}
+
+type Link struct {
+	A End `json:"a"`
+	B End `json:"b"`
+}
+
+type Graph struct {
+	Nodes []Node `json:"nodes"`
+	Links []Link `json:"links"`
+}
+
+// Build matches LLDP neighbors against the managed devices. A neighbor
+// that is not managed becomes an unmanaged node, so the user can see it
+// and add it.
+func Build(devs []Device) *Graph {
+	g := &Graph{Nodes: []Node{}, Links: []Link{}}
+
+	byMAC := map[string]string{}  // any MAC of a device -> device ID
+	byName := map[string]string{} // hostname -> device ID
+	for _, d := range devs {
+		n := Node{ID: d.ID, Label: d.Address, Managed: true, Address: d.Address, Error: d.Error, Info: d.Info}
+		if d.Info != nil {
+			if d.Info.Hostname != "" {
+				n.Label = d.Info.Hostname
+				byName[d.Info.Hostname] = d.ID
+			}
+			if d.Info.ChassisMAC != "" {
+				byMAC[d.Info.ChassisMAC] = d.ID
+			}
+			for _, i := range d.Info.Interfaces {
+				if i.MAC != "" && i.MAC != "00:00:00:00:00:00" {
+					byMAC[i.MAC] = d.ID
+				}
+			}
+		}
+		g.Nodes = append(g.Nodes, n)
+	}
+	info := map[string]*device.Info{}
+	for _, d := range devs {
+		info[d.ID] = d.Info
+	}
+
+	links := map[string]*Link{}
+	unmanaged := map[string]*Node{}
+
+	// sighting is one end's view of a link between two managed devices.
+	// The local port is certain. The peer port is a guess from the LLDP
+	// port-id and is empty when the port-id does not single out a port.
+	type sighting struct {
+		from, port, to, guess string
+		used                  bool
+	}
+	var seen []*sighting
+
+	for _, d := range devs {
+		if d.Info == nil {
+			continue
+		}
+		for _, nb := range d.Info.Neighbors {
+			peer, ok := byMAC[nb.ChassisID]
+			if !ok && nb.SystemName != "" {
+				peer, ok = byName[nb.SystemName]
+			}
+			if ok {
+				if peer != d.ID {
+					seen = append(seen, &sighting{d.ID, nb.LocalPort, peer, resolvePort(info[peer], nb.PortID), false})
+				}
+				continue
+			}
+			id := nb.ChassisID
+			if id == "" {
+				id = nb.SystemName
+			}
+			if id == "" {
+				continue
+			}
+			id = "n:" + id
+			if unmanaged[id] == nil {
+				label := nb.SystemName
+				if label == "" {
+					label = nb.ChassisID
+				}
+				unmanaged[id] = &Node{ID: id, Label: label}
+			}
+			if unmanaged[id].Address == "" {
+				unmanaged[id].Address = nb.MgmtAddress
+			}
+			local, remote := End{d.ID, nb.LocalPort}, End{id, nb.PortID}
+			links[key(local, remote)] = &Link{A: local, B: remote}
+		}
+	}
+
+	// Pair each sighting with the peer's sighting of the same link. The
+	// two local ports then give both ends for certain.
+	for _, s := range seen {
+		if s.used {
+			continue
+		}
+		s.used = true
+		a, b := End{s.from, s.port}, End{s.to, s.guess}
+		for _, r := range seen {
+			if r.used || r.from != s.to || r.to != s.from {
+				continue
+			}
+			if (r.guess == "" || r.guess == s.port) && (s.guess == "" || s.guess == r.port) {
+				r.used = true
+				b.Port = r.port
+				break
+			}
+		}
+		links[key(a, b)] = &Link{A: a, B: b}
+	}
+
+	ids := make([]string, 0, len(unmanaged))
+	for id := range unmanaged {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		g.Nodes = append(g.Nodes, *unmanaged[id])
+	}
+
+	keys := make([]string, 0, len(links))
+	for k := range links {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		g.Links = append(g.Links, *links[k])
+	}
+	return g
+}
+
+// resolvePort turns an LLDP port-id into an interface name on the peer.
+// The port-id is either the interface name or the interface MAC. Ports
+// on a switch often share one MAC, and then the answer is empty.
+func resolvePort(peer *device.Info, portID string) string {
+	if peer == nil {
+		return ""
+	}
+	for _, i := range peer.Interfaces {
+		if i.Name == portID {
+			return i.Name
+		}
+	}
+	mac, name := device.NormMAC(portID), ""
+	for _, i := range peer.Interfaces {
+		if i.MAC != "" && i.MAC == mac {
+			if name != "" {
+				return ""
+			}
+			name = i.Name
+		}
+	}
+	return name
+}
+
+// key is the same for a link no matter which end reported it.
+func key(a, b End) string {
+	x, y := a.Node+"\x00"+a.Port, b.Node+"\x00"+b.Port
+	if x > y {
+		x, y = y, x
+	}
+	return strings.Join([]string{x, y}, "\x01")
+}

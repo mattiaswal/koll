@@ -1,0 +1,255 @@
+// Package restconf is a small RFC 8040 client with the NMDA datastore
+// extensions from RFC 8527 where the device has them.
+package restconf
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+const mediaType = "application/yang-data+json"
+
+// Error is a failed RESTCONF request.
+type Error struct {
+	Status  int
+	Tag     string
+	Message string
+}
+
+func (e *Error) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("restconf: %d %s: %s", e.Status, e.Tag, e.Message)
+	}
+	return fmt.Sprintf("restconf: %d %s", e.Status, http.StatusText(e.Status))
+}
+
+// IsNotFound reports whether err is a RESTCONF 404.
+func IsNotFound(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status == http.StatusNotFound
+}
+
+type Client struct {
+	base string // scheme://host[:port]
+	root string // API root, "/restconf" unless host-meta says otherwise
+	user string
+	pass string
+	hc   *http.Client
+
+	// nmda records whether the device has the RFC 8527 /ds resource:
+	// 0 unknown, 1 yes, -1 no.
+	nmda int
+}
+
+// New returns a client for the device at addr, which is host[:port] or a
+// full URL. HTTPS is assumed when no scheme is given. Device certificates
+// are usually self-signed, so verification is off unless verifyTLS is set.
+func New(addr, user, pass string, verifyTLS bool) *Client {
+	if !strings.Contains(addr, "://") {
+		addr = "https://" + addr
+	}
+	return &Client{
+		base: strings.TrimRight(addr, "/"),
+		root: "/restconf",
+		user: user,
+		pass: pass,
+		hc: &http.Client{
+			Timeout: 15 * time.Second,
+			Transport: &http.Transport{
+				TLSClientConfig:     &tls.Config{InsecureSkipVerify: !verifyTLS},
+				MaxIdleConnsPerHost: 2,
+				IdleConnTimeout:     30 * time.Second,
+			},
+		},
+	}
+}
+
+// Discover reads the API root from /.well-known/host-meta (RFC 8040 3.1).
+// The default /restconf is kept when the device has no host-meta.
+func (c *Client) Discover(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/.well-known/host-meta", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	var xrd struct {
+		Link []struct {
+			Rel  string `xml:"rel,attr"`
+			Href string `xml:"href,attr"`
+		} `xml:"Link"`
+	}
+	if xml.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&xrd) != nil {
+		return nil
+	}
+	for _, l := range xrd.Link {
+		if l.Rel == "restconf" && strings.HasPrefix(l.Href, "/") {
+			c.root = strings.TrimRight(l.Href, "/")
+		}
+	}
+	return nil
+}
+
+func (c *Client) do(ctx context.Context, method, path, contentType string, body any) ([]byte, error) {
+	var rd io.Reader
+	if body != nil {
+		raw, ok := body.(json.RawMessage)
+		if !ok {
+			var err error
+			if raw, err = json.Marshal(body); err != nil {
+				return nil, err
+			}
+		}
+		rd = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+c.root+path, rd)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", mediaType)
+	if body != nil {
+		req.Header.Set("Content-Type", contentType)
+	}
+	req.SetBasicAuth(c.user, c.pass)
+
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 {
+		return nil, parseError(resp.StatusCode, data)
+	}
+	return data, nil
+}
+
+func parseError(status int, body []byte) error {
+	e := &Error{Status: status}
+	var doc struct {
+		Errors struct {
+			Error []struct {
+				Tag     string `json:"error-tag"`
+				Message string `json:"error-message"`
+			} `json:"error"`
+		} `json:"ietf-restconf:errors"`
+	}
+	if json.Unmarshal(body, &doc) == nil && len(doc.Errors.Error) > 0 {
+		e.Tag = doc.Errors.Error[0].Tag
+		e.Message = doc.Errors.Error[0].Message
+	}
+	return e
+}
+
+func decode(data []byte, out any) error {
+	if out == nil || len(data) == 0 {
+		return nil
+	}
+	return json.Unmarshal(data, out)
+}
+
+// Get reads path, which is relative to the API root, for example
+// "/data/ietf-system:system".
+func (c *Client) Get(ctx context.Context, path string, out any) error {
+	data, err := c.do(ctx, http.MethodGet, path, "", nil)
+	if err != nil {
+		return err
+	}
+	return decode(data, out)
+}
+
+// GetOper reads operational state for a data path such as
+// "ietf-interfaces:interfaces". It uses the NMDA operational datastore
+// and falls back to /data on devices without RFC 8527.
+func (c *Client) GetOper(ctx context.Context, dataPath string, out any) error {
+	dataPath = strings.TrimLeft(dataPath, "/")
+	if c.nmda >= 0 {
+		err := c.Get(ctx, "/ds/ietf-datastores:operational/"+dataPath, out)
+		if err == nil {
+			c.nmda = 1
+			return nil
+		}
+		// With NMDA still unknown, a 404 can mean either a missing
+		// node or a missing /ds resource, so /data gets to answer.
+		if c.nmda == 1 || !IsNotFound(err) {
+			return err
+		}
+	}
+	if err := c.Get(ctx, "/data/"+dataPath, out); err != nil {
+		return err
+	}
+	if c.nmda == 0 {
+		c.nmda = -1
+	}
+	return nil
+}
+
+// GetConfig reads running configuration for a data path. An empty path
+// reads the whole datastore.
+func (c *Client) GetConfig(ctx context.Context, dataPath string, out any) error {
+	dataPath = strings.TrimLeft(dataPath, "/")
+	q := "?content=config"
+	return c.Get(ctx, "/data/"+dataPath+q, out)
+}
+
+// Patch merges body into the resource at path (plain PATCH, RFC 8040 4.6.1).
+func (c *Client) Patch(ctx context.Context, path string, body any) error {
+	_, err := c.do(ctx, http.MethodPatch, path, mediaType, body)
+	return err
+}
+
+func (c *Client) Put(ctx context.Context, path string, body any) error {
+	_, err := c.do(ctx, http.MethodPut, path, mediaType, body)
+	return err
+}
+
+func (c *Client) Delete(ctx context.Context, path string) error {
+	_, err := c.do(ctx, http.MethodDelete, path, "", nil)
+	return err
+}
+
+// RPC invokes an operation such as "ietf-system:system-restart".
+func (c *Client) RPC(ctx context.Context, name string, input, output any) error {
+	data, err := c.do(ctx, http.MethodPost, "/operations/"+name, mediaType, input)
+	if err != nil {
+		return err
+	}
+	return decode(data, output)
+}
+
+// CopyDatastore replaces datastore dst with the contents of src. Both are
+// NMDA names such as "running" and "startup".
+func (c *Client) CopyDatastore(ctx context.Context, src, dst string) error {
+	data, err := c.do(ctx, http.MethodGet, "/ds/ietf-datastores:"+src, "", nil)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", src, err)
+	}
+	if err := c.Put(ctx, "/ds/ietf-datastores:"+dst, json.RawMessage(data)); err != nil {
+		return fmt.Errorf("write %s: %w", dst, err)
+	}
+	return nil
+}
+
+// EscapeKey percent-encodes a list key for use in a path.
+func EscapeKey(s string) string {
+	return url.PathEscape(s)
+}

@@ -1,0 +1,141 @@
+// Package project holds the device inventory and map layout, and saves
+// them to a JSON file.
+package project
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+)
+
+type Device struct {
+	ID       string `json:"id"`
+	Address  string `json:"address"`
+	Username string `json:"username"`
+	// Password is stored in clear text. The file is written with mode
+	// 0600.
+	Password  string `json:"password"`
+	VerifyTLS bool   `json:"verifyTls,omitempty"`
+}
+
+type Pos struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+type Project struct {
+	mu   sync.Mutex
+	path string // empty keeps the project in memory only
+
+	data struct {
+		NextID  int            `json:"nextId"`
+		Devices []Device       `json:"devices"`
+		Layout  map[string]Pos `json:"layout,omitempty"`
+	}
+}
+
+// Open loads the project at path. A missing file gives an empty project
+// that is created on first save. An empty path never touches disk.
+func Open(path string) (*Project, error) {
+	p := &Project{path: path}
+	p.data.NextID = 1
+	if path == "" {
+		return p, nil
+	}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return p, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &p.data); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return p, nil
+}
+
+func (p *Project) save() error {
+	if p.path == "" {
+		return nil
+	}
+	raw, err := json.MarshalIndent(&p.data, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := p.path + ".tmp"
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p.path)
+}
+
+func (p *Project) Devices() []Device {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]Device(nil), p.data.Devices...)
+}
+
+func (p *Project) Device(id string) (Device, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, d := range p.data.Devices {
+		if d.ID == id {
+			return d, true
+		}
+	}
+	return Device{}, false
+}
+
+// Add stores a new device and returns it with its ID set.
+func (p *Project) Add(d Device) (Device, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, e := range p.data.Devices {
+		if e.Address == d.Address {
+			return Device{}, fmt.Errorf("%s is already in the project", d.Address)
+		}
+	}
+	d.ID = fmt.Sprintf("d%d", p.data.NextID)
+	p.data.NextID++
+	p.data.Devices = append(p.data.Devices, d)
+	return d, p.save()
+}
+
+func (p *Project) Remove(id string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i, d := range p.data.Devices {
+		if d.ID == id {
+			p.data.Devices = append(p.data.Devices[:i], p.data.Devices[i+1:]...)
+			delete(p.data.Layout, id)
+			return p.save()
+		}
+	}
+	return fmt.Errorf("no device %s", id)
+}
+
+func (p *Project) Layout() map[string]Pos {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make(map[string]Pos, len(p.data.Layout))
+	for k, v := range p.data.Layout {
+		out[k] = v
+	}
+	return out
+}
+
+// SetLayout merges positions into the stored layout.
+func (p *Project) SetLayout(pos map[string]Pos) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.data.Layout == nil {
+		p.data.Layout = map[string]Pos{}
+	}
+	for k, v := range pos {
+		p.data.Layout[k] = v
+	}
+	return p.save()
+}

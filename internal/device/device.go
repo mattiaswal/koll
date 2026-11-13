@@ -1,0 +1,262 @@
+// Package device reads what the tool needs to know about one device:
+// identity, YANG modules, interfaces and LLDP neighbors.
+package device
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/mattiaswal/koll/internal/restconf"
+)
+
+// Driver names. A driver decides how intent such as a VLAN membership is
+// written as config on the device.
+const (
+	DriverInfix   = "infix"   // infix-if-bridge
+	DriverDot1Q   = "dot1q"   // ieee802-dot1q-bridge
+	DriverGeneric = "generic" // no known bridge model
+)
+
+type Info struct {
+	Hostname   string      `json:"hostname"`
+	Vendor     string      `json:"vendor,omitempty"`
+	Model      string      `json:"model,omitempty"`
+	Serial     string      `json:"serial,omitempty"`
+	ChassisMAC string      `json:"chassisMac,omitempty"`
+	Driver     string      `json:"driver"`
+	Modules    int         `json:"modules"`
+	Interfaces []Interface `json:"interfaces"`
+	Neighbors  []Neighbor  `json:"neighbors"`
+}
+
+type Interface struct {
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	OperStatus string `json:"operStatus"`
+	MAC        string `json:"mac,omitempty"`
+	Bridge     string `json:"bridge,omitempty"`
+}
+
+// Neighbor is one LLDP neighbor seen on a local port.
+type Neighbor struct {
+	LocalPort   string `json:"localPort"`
+	ChassisID   string `json:"chassisId"`
+	PortID      string `json:"portId"`
+	SystemName  string `json:"systemName,omitempty"`
+	MgmtAddress string `json:"mgmtAddress,omitempty"`
+}
+
+// Probe reads Info from a device. Only the hostname and interface reads
+// are required to succeed. Hardware and LLDP are optional models.
+func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
+	if err := c.Discover(ctx); err != nil {
+		return nil, err
+	}
+	info := &Info{Driver: DriverGeneric}
+
+	var sys struct {
+		System struct {
+			Hostname string `json:"hostname"`
+		} `json:"ietf-system:system"`
+	}
+	if err := c.GetOper(ctx, "ietf-system:system", &sys); err != nil && !restconf.IsNotFound(err) {
+		return nil, fmt.Errorf("system: %w", err)
+	}
+	info.Hostname = sys.System.Hostname
+
+	mods, err := modules(ctx, c)
+	if err != nil {
+		return nil, fmt.Errorf("yang-library: %w", err)
+	}
+	info.Modules = len(mods)
+	switch {
+	case mods["infix-if-bridge"]:
+		info.Driver = DriverInfix
+	case mods["ieee802-dot1q-bridge"]:
+		info.Driver = DriverDot1Q
+	}
+
+	var ifs struct {
+		Interfaces struct {
+			Interface []struct {
+				Name       string `json:"name"`
+				Type       string `json:"type"`
+				OperStatus string `json:"oper-status"`
+				MAC        string `json:"phys-address"`
+				BridgePort struct {
+					Bridge string `json:"bridge"`
+				} `json:"infix-interfaces:bridge-port"`
+			} `json:"interface"`
+		} `json:"ietf-interfaces:interfaces"`
+	}
+	if err := c.GetOper(ctx, "ietf-interfaces:interfaces", &ifs); err != nil {
+		return nil, fmt.Errorf("interfaces: %w", err)
+	}
+	for _, i := range ifs.Interfaces.Interface {
+		info.Interfaces = append(info.Interfaces, Interface{
+			Name:       i.Name,
+			Type:       shortIdentity(i.Type),
+			OperStatus: i.OperStatus,
+			MAC:        NormMAC(i.MAC),
+			Bridge:     i.BridgePort.Bridge,
+		})
+	}
+	sort.Slice(info.Interfaces, func(a, b int) bool {
+		return natLess(info.Interfaces[a].Name, info.Interfaces[b].Name)
+	})
+
+	if mods["ietf-hardware"] {
+		var hw struct {
+			Hardware struct {
+				Component []struct {
+					Class  string `json:"class"`
+					Vendor string `json:"mfg-name"`
+					Model  string `json:"model-name"`
+					Serial string `json:"serial-num"`
+					MAC    string `json:"infix-hardware:phys-address"`
+				} `json:"component"`
+			} `json:"ietf-hardware:hardware"`
+		}
+		if err := c.GetOper(ctx, "ietf-hardware:hardware", &hw); err == nil {
+			for _, comp := range hw.Hardware.Component {
+				if shortIdentity(comp.Class) != "chassis" {
+					continue
+				}
+				info.Vendor, info.Model, info.Serial = comp.Vendor, comp.Model, comp.Serial
+				info.ChassisMAC = NormMAC(comp.MAC)
+				break
+			}
+		}
+	}
+
+	if mods["ieee802-dot1ab-lldp"] {
+		var lldp struct {
+			LLDP struct {
+				Port []struct {
+					Name   string `json:"name"`
+					Remote []struct {
+						ChassisID  string `json:"chassis-id"`
+						PortID     string `json:"port-id"`
+						SystemName string `json:"system-name"`
+						Mgmt       []struct {
+							Address string `json:"address"`
+						} `json:"management-address"`
+					} `json:"remote-systems-data"`
+				} `json:"port"`
+			} `json:"ieee802-dot1ab-lldp:lldp"`
+		}
+		if err := c.GetOper(ctx, "ieee802-dot1ab-lldp:lldp", &lldp); err == nil {
+			for _, p := range lldp.LLDP.Port {
+				for _, r := range p.Remote {
+					n := Neighbor{
+						LocalPort:  p.Name,
+						ChassisID:  NormMAC(r.ChassisID),
+						PortID:     r.PortID,
+						SystemName: r.SystemName,
+					}
+					if len(r.Mgmt) > 0 {
+						n.MgmtAddress = r.Mgmt[0].Address
+					}
+					info.Neighbors = append(info.Neighbors, n)
+				}
+			}
+		}
+	}
+	return info, nil
+}
+
+// modules returns the set of YANG module names the device implements. It
+// reads the RFC 8525 tree and falls back to the older modules-state.
+func modules(ctx context.Context, c *restconf.Client) (map[string]bool, error) {
+	set := map[string]bool{}
+
+	var lib struct {
+		Library struct {
+			ModuleSet []struct {
+				Module []struct {
+					Name string `json:"name"`
+				} `json:"module"`
+			} `json:"module-set"`
+		} `json:"ietf-yang-library:yang-library"`
+	}
+	err := c.GetOper(ctx, "ietf-yang-library:yang-library", &lib)
+	if err == nil {
+		for _, ms := range lib.Library.ModuleSet {
+			for _, m := range ms.Module {
+				set[m.Name] = true
+			}
+		}
+		if len(set) > 0 {
+			return set, nil
+		}
+	} else if !restconf.IsNotFound(err) {
+		return nil, err
+	}
+
+	var old struct {
+		State struct {
+			Module []struct {
+				Name string `json:"name"`
+			} `json:"module"`
+		} `json:"ietf-yang-library:modules-state"`
+	}
+	if err := c.GetOper(ctx, "ietf-yang-library:modules-state", &old); err != nil {
+		return nil, err
+	}
+	for _, m := range old.State.Module {
+		set[m.Name] = true
+	}
+	return set, nil
+}
+
+// shortIdentity drops the module prefix from an identityref value.
+func shortIdentity(s string) string {
+	if i := strings.LastIndexByte(s, ':'); i >= 0 {
+		return s[i+1:]
+	}
+	return s
+}
+
+// NormMAC lowercases a MAC address and uses colons as separator, so
+// addresses from different models compare equal. Other strings are
+// returned lowercased.
+func NormMAC(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if len(s) == 17 {
+		return strings.ReplaceAll(s, "-", ":")
+	}
+	return s
+}
+
+// natLess orders names so that e2 sorts before e10.
+func natLess(a, b string) bool {
+	for a != "" && b != "" {
+		ai, bi := digits(a), digits(b)
+		if ai > 0 && bi > 0 {
+			na, nb := strings.TrimLeft(a[:ai], "0"), strings.TrimLeft(b[:bi], "0")
+			if len(na) != len(nb) {
+				return len(na) < len(nb)
+			}
+			if na != nb {
+				return na < nb
+			}
+			a, b = a[ai:], b[bi:]
+			continue
+		}
+		if a[0] != b[0] {
+			return a[0] < b[0]
+		}
+		a, b = a[1:], b[1:]
+	}
+	return len(a) < len(b)
+}
+
+func digits(s string) int {
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	return i
+}
