@@ -195,6 +195,38 @@ func TestVLANAcrossSwitches(t *testing.T) {
 	post(t, s, "/api/vlan/apply", request(ids, "access1", "e5", "access2", "e7", 20), nil, 409)
 }
 
+// remote1 is only reachable by wifi, and a VLAN is not sent that way.
+func TestVLANNotOverWifi(t *testing.T) {
+	n := sim.DemoWifi()
+	n.Start()
+	defer n.Close()
+
+	proj, _ := project.Open("")
+	s := server.New(proj, fstest.MapFS{})
+	var g struct {
+		Nodes []struct {
+			ID, Label string
+			Managed   bool
+		}
+	}
+	post(t, s, "/api/devices", map[string]string{
+		"address": n.Devices[0].Address(), "username": sim.User, "password": sim.Pass,
+	}, &g, 200)
+	ids := map[string]string{}
+	for _, node := range g.Nodes {
+		if node.Managed {
+			ids[node.Label] = node.ID
+		}
+	}
+	if len(ids) != 7 {
+		t.Fatalf("spread found %d devices, want 7 with the one behind wifi", len(ids))
+	}
+	body := post(t, s, "/api/vlan/plan", request(ids, "remote1", "e1", "access2", "e5", 10), nil, 400)
+	if !strings.Contains(body, "no path") {
+		t.Fatalf("got %s, want no path", body)
+	}
+}
+
 func TestVLANSameSwitch(t *testing.T) {
 	s, n, ids := demo(t)
 	post(t, s, "/api/vlan/apply", request(ids, "core1", "e5", "core1", "e6", 30), nil, 200)

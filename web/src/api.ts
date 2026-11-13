@@ -8,6 +8,15 @@ export interface Interface {
   duplex?: string;
   stp?: string;
   vlans?: { vid: number; tagged: boolean }[];
+  wifi?: { mode: string; ssid?: string; bssid?: string; peers?: unknown[] };
+}
+
+// Radio is a wifi link as one end sees it, signal in dBm and speeds in
+// kbit/s.
+export interface Radio {
+  signal?: number;
+  rxSpeed?: number;
+  txSpeed?: number;
 }
 
 export interface Info {
@@ -46,6 +55,7 @@ export interface Link {
   b: End;
   vlans?: LinkVlan[];
   mismatch?: boolean;
+  wifi?: { kind: string; ssid?: string; a?: Radio; b?: Radio };
 }
 
 export interface Pos {

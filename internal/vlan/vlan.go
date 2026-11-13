@@ -109,7 +109,9 @@ func Route(g *topology.Graph, req Request) ([]Hop, []topology.Link, error) {
 			case l.B.Node:
 				next = l.A.Node
 			}
-			if next == "" || seen[next] || !usable(next) {
+			// A radio link is left out. A plain station cannot carry
+			// tagged frames to its access point.
+			if next == "" || seen[next] || !usable(next) || l.Wifi != nil {
 				continue
 			}
 			seen[next] = true

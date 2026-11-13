@@ -103,3 +103,65 @@ func TestUnreachableDevice(t *testing.T) {
 		t.Fatalf("unexpected graph %+v", g)
 	}
 }
+
+// The station on remote1 and the access point on access2 describe the
+// same radio link, each with its own view of the signal.
+func TestWifiLink(t *testing.T) {
+	n := sim.DemoWifi()
+	n.Start()
+	defer n.Close()
+
+	var devs []topology.Device
+	for _, d := range n.Devices {
+		devs = append(devs, topology.Device{ID: d.Name, Info: probe(t, d)})
+	}
+	g := topology.Build(devs)
+	if len(g.Nodes) != 7 || len(g.Links) != 7 {
+		t.Fatalf("got %d nodes and %d links, want 7 and 7", len(g.Nodes), len(g.Links))
+	}
+	radios := 0
+	for _, l := range g.Links {
+		if l.Wifi == nil {
+			continue
+		}
+		radios++
+		if l.A.Port != "wlan0" || l.B.Port != "wlan0" || l.Wifi.Kind != "ap" || l.Wifi.SSID != "backhaul" {
+			t.Fatalf("unexpected wifi link %+v %+v", l, l.Wifi)
+		}
+		if l.Wifi.A == nil || l.Wifi.B == nil || l.Wifi.A.Signal == l.Wifi.B.Signal || l.Wifi.A.RxSpeed != l.Wifi.B.TxSpeed {
+			t.Fatalf("wifi ends: %+v %+v", l.Wifi.A, l.Wifi.B)
+		}
+	}
+	if radios != 1 {
+		t.Fatalf("got %d wifi links, want 1", radios)
+	}
+
+	// With only the station managed, the access point is one unmanaged
+	// node, not one from LLDP and another from the BSSID.
+	g = topology.Build([]topology.Device{{ID: "remote1", Info: probe(t, n.Devices[6])}})
+	if len(g.Nodes) != 2 || len(g.Links) != 1 || g.Links[0].Wifi == nil || g.Links[0].Wifi.A.Signal != -58 {
+		t.Fatalf("station alone: %+v %+v", g.Nodes, g.Links)
+	}
+}
+
+// A VLAN that only one end has does not pass the link and is flagged.
+func TestLinkVLANMismatch(t *testing.T) {
+	sw := func(name, peer string, vlans ...device.PortVLAN) topology.Device {
+		return topology.Device{ID: name, Info: &device.Info{
+			Hostname:   name,
+			Interfaces: []device.Interface{{Name: "e1", VLANs: vlans}},
+			Neighbors:  []device.Neighbor{{LocalPort: "e1", SystemName: peer, PortID: "e1"}},
+		}}
+	}
+	g := topology.Build([]topology.Device{
+		sw("a", "b", device.PortVLAN{VID: 10, Tagged: true}, device.PortVLAN{VID: 20, Tagged: true}),
+		sw("b", "a", device.PortVLAN{VID: 10, Tagged: true}),
+	})
+	if len(g.Links) != 1 {
+		t.Fatalf("got %d links, want 1", len(g.Links))
+	}
+	l := g.Links[0]
+	if !l.Mismatch || len(l.VLANs) != 2 || l.VLANs[0].A != l.VLANs[0].B || l.VLANs[1].A == l.VLANs[1].B {
+		t.Fatalf("unexpected link %+v", l)
+	}
+}

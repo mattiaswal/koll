@@ -43,6 +43,18 @@ type Link struct {
 	// Mismatch is set when both ends are known and they do not agree
 	// on the VLANs, so some traffic is dropped on the way.
 	Mismatch bool `json:"mismatch,omitempty"`
+	// Wifi is set on a radio link.
+	Wifi *Wifi `json:"wifi,omitempty"`
+}
+
+// Wifi describes a radio link. Kind is "ap" for a station on an access
+// point and "mesh" for two mesh peers. A and B are the link quality as
+// each end reports it, nil for an end that reports nothing.
+type Wifi struct {
+	Kind string        `json:"kind"`
+	SSID string        `json:"ssid,omitempty"`
+	A    *device.Radio `json:"a,omitempty"`
+	B    *device.Radio `json:"b,omitempty"`
 }
 
 // LinkVLAN is how one VLAN is carried at each end of a link: "tagged",
@@ -158,6 +170,109 @@ func Build(devs []Device) *Graph {
 			}
 		}
 		links[key(a, b)] = &Link{A: a, B: b}
+	}
+
+	// Wifi links come from the radio state, not LLDP. An access point
+	// knows its stations by MAC, a station knows the BSSID it is on,
+	// and mesh points know their peers.
+	wifiPort := func(id, mac string) string {
+		name := ""
+		if info[id] != nil {
+			for _, i := range info[id].Interfaces {
+				if i.MAC == mac && (name == "" || i.Wifi != nil) {
+					name = i.Name
+				}
+			}
+		}
+		return name
+	}
+	radio := func(a, b End, kind, ssid string, seen device.Radio) {
+		k := key(a, b)
+		l := links[k]
+		if l == nil {
+			l = &Link{A: a, B: b}
+			links[k] = l
+		}
+		if l.Wifi == nil {
+			l.Wifi = &Wifi{Kind: kind}
+		}
+		if l.Wifi.SSID == "" {
+			l.Wifi.SSID = ssid
+		}
+		if l.A == a {
+			l.Wifi.A = &seen
+		} else {
+			l.Wifi.B = &seen
+		}
+	}
+	stranger := func(mac, label string) string {
+		id := "n:" + mac
+		if unmanaged[id] == nil {
+			unmanaged[id] = &Node{ID: id, Label: label}
+		}
+		return id
+	}
+	for _, d := range devs {
+		if d.Info == nil {
+			continue
+		}
+		for _, i := range d.Info.Interfaces {
+			w := i.Wifi
+			if w == nil {
+				continue
+			}
+			local := End{d.ID, i.Name}
+			switch w.Mode {
+			case "station":
+				if w.BSSID == "" {
+					continue
+				}
+				if ap, ok := byMAC[w.BSSID]; ok {
+					if ap != d.ID {
+						radio(local, End{ap, wifiPort(ap, w.BSSID)}, "ap", w.SSID, w.Radio)
+					}
+					continue
+				}
+				// An access point that is not managed is still worth
+				// showing, it is the way out for this device. LLDP
+				// may have found it already, under its chassis ID.
+				var known *Link
+				for _, l := range links {
+					if l.A == local && strings.HasPrefix(l.B.Node, "n:") {
+						known = l
+					}
+				}
+				if known != nil {
+					r := w.Radio
+					known.Wifi = &Wifi{Kind: "ap", SSID: w.SSID, A: &r}
+					continue
+				}
+				label := w.SSID
+				if label == "" {
+					label = w.BSSID
+				}
+				radio(local, End{Node: stranger(w.BSSID, label)}, "ap", w.SSID, w.Radio)
+			case "access-point", "mesh-point":
+				kind := "ap"
+				if w.Mode == "mesh-point" {
+					kind = "mesh"
+				}
+				for _, p := range w.Peers {
+					if peer, ok := byMAC[p.MAC]; ok {
+						if peer != d.ID {
+							radio(local, End{peer, wifiPort(peer, p.MAC)}, kind, w.SSID, p.Radio)
+						}
+						continue
+					}
+					// Unknown stations are phones and laptops, which
+					// would drown the map. An unknown mesh peer is
+					// part of the network.
+					if kind == "mesh" {
+						radio(local, End{Node: stranger(p.MAC, p.MAC)}, kind, w.SSID, p.Radio)
+					}
+				}
+			}
+		}
 	}
 
 	ids := make([]string, 0, len(unmanaged))

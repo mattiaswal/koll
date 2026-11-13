@@ -12,12 +12,24 @@ Needs Go and Node.js.
 
     make
     ./koll            # serves http://127.0.0.1:8080, project in network.json
-    ./koll -sim       # six simulated switches, nothing saved
+    ./koll -sim       # seven simulated switches, nothing saved
 
 Add one device by address. Its credentials are tried on every LLDP
 neighbor it reports, and on theirs, so one device usually brings in the
 whole network. A neighbor that does not accept them shows up dashed on
 the map and can be added with its own credentials.
+
+## Links
+
+Wired links come from LLDP. Wifi links come from the radio state: an
+access point lists its stations, a station names the access point it is
+on, and mesh points list their peers. Wifi links are dotted on the map.
+A station that is not a managed device, such as a phone, is not drawn.
+
+Click a link to see what each end reports: link state, speed, spanning
+tree state, the VLANs it carries and for wifi the signal and rates. A
+link where the two ends disagree on the VLANs is drawn dashed in the
+warning colour.
 
 ## VLAN between two ports
 
@@ -31,6 +43,7 @@ startup if you tick the box.
 Limits so far:
 
 - Only the Infix bridge model is written. Other devices are refused.
+- Wifi links are never used for the path.
 - The path is the shortest one over LLDP links. In a ring, spanning tree
   may forward another way, and then the VLAN has to be added on that
   path too.

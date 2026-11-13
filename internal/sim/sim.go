@@ -34,6 +34,7 @@ type Device struct {
 	Modules []string
 
 	index int
+	wifi  map[string]*radio // wifi ports by name
 	peers map[string]peer
 	srv   *httptest.Server
 
@@ -47,11 +48,19 @@ type peer struct {
 	port string
 }
 
+// radio is the wifi side of a port. An access point has stations, a
+// station has ap set.
+type radio struct {
+	ssid     string
+	ap       *Device
+	stations []*Device
+}
+
 func New() *Network { return &Network{} }
 
 // Add creates a device with ports e1..eN.
 func (n *Network) Add(name string, ports int) *Device {
-	d := &Device{Name: name, index: len(n.Devices) + 1, peers: map[string]peer{}}
+	d := &Device{Name: name, index: len(n.Devices) + 1, peers: map[string]peer{}, wifi: map[string]*radio{}}
 	for i := 1; i <= ports; i++ {
 		d.Ports = append(d.Ports, fmt.Sprintf("e%d", i))
 	}
@@ -68,6 +77,30 @@ func (n *Network) Link(a *Device, ap string, b *Device, bp string) {
 	a.peers[ap] = peer{b, bp}
 	b.peers[bp] = peer{a, ap}
 }
+
+// Wifi puts station sta on an access point on ap. Both get a wlan0
+// port, which also carries LLDP so the station can be found.
+func (n *Network) Wifi(ap, sta *Device, ssid string) {
+	for _, d := range []*Device{ap, sta} {
+		if d.wifi["wlan0"] == nil {
+			d.Ports = append(d.Ports, "wlan0")
+			d.wifi["wlan0"] = &radio{ssid: ssid}
+			d.ifcfg["wlan0"] = obj{"name": "wlan0", "type": "infix-if-type:wifi"}
+		}
+	}
+	ap.wifi["wlan0"].stations = append(ap.wifi["wlan0"].stations, sta)
+	sta.wifi["wlan0"].ap = ap
+	n.Link(ap, "wlan0", sta, "wlan0")
+}
+
+// DemoWifi is Demo with one more switch that hangs on access2 by wifi.
+func DemoWifi() *Network {
+	n := Demo()
+	n.Wifi(n.Devices[5], n.Add("remote1", 4), "backhaul")
+	return n
+}
+
+func (d *Device) wlanMAC() string { return d.portMAC(200) }
 
 func (n *Network) Start() {
 	for _, d := range n.Devices {
@@ -157,7 +190,23 @@ func (d *Device) oper(node string) (any, bool) {
 				"oper-status":  st,
 				"phys-address": d.portMAC(i + 1),
 			}
-			if st == "up" {
+			if w := d.wifi[p]; w != nil {
+				o["type"] = "infix-if-type:wifi"
+				o["phys-address"] = d.wlanMAC()
+				if w.ap != nil {
+					o["infix-interfaces:wifi"] = obj{"station": obj{
+						"ssid": w.ssid, "bssid": w.ap.wlanMAC(), "signal-strength": -58, "rx-speed": 5850, "tx-speed": 4333,
+					}}
+				} else {
+					var stas []obj
+					for _, s := range w.stations {
+						stas = append(stas, obj{
+							"mac-address": s.wlanMAC(), "signal-strength": -61, "connected-time": 3600, "rx-speed": 4333, "tx-speed": 5850,
+						})
+					}
+					o["infix-interfaces:wifi"] = obj{"access-point": obj{"ssid": w.ssid, "stations": obj{"station": stas}}}
+				}
+			} else if st == "up" {
 				o["ieee802-ethernet-interface:ethernet"] = obj{"auto-negotiation": obj{"enable": true}, "speed": "1.000", "duplex": "full"}
 			}
 			if bp, ok := d.ifcfg[p]["infix-interfaces:bridge-port"].(obj); ok {

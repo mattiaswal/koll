@@ -47,6 +47,100 @@ type Interface struct {
 	// VLANs is what the port is a member of in its bridge, read from
 	// operational state.
 	VLANs []PortVLAN `json:"vlans,omitempty"`
+	Wifi  *Wifi      `json:"wifi,omitempty"`
+}
+
+// Wifi is the operational state of a wifi interface.
+type Wifi struct {
+	// Mode is access-point, station, mesh-point or wds-link.
+	Mode string `json:"mode"`
+	// SSID is the network name, or the mesh ID of a mesh point.
+	SSID string `json:"ssid,omitempty"`
+	// BSSID is the access point a station is on, empty when it is
+	// not connected.
+	BSSID string `json:"bssid,omitempty"`
+	// Radio is the station's own view of its link to the access point.
+	Radio
+	// Peers is the stations of an access point, or the peers of a
+	// mesh point.
+	Peers []WifiPeer `json:"peers,omitempty"`
+}
+
+// Radio is the quality of a wifi link as one end sees it. Signal is in
+// dBm and the speeds in kbit/s. Zero means not reported.
+type Radio struct {
+	Signal  int `json:"signal,omitempty"`
+	RxSpeed int `json:"rxSpeed,omitempty"`
+	TxSpeed int `json:"txSpeed,omitempty"`
+}
+
+type WifiPeer struct {
+	MAC string `json:"mac"`
+	Radio
+}
+
+// wifiRadio is the leaves Infix uses wherever it reports link quality.
+// The speeds are in units of 100 kbit/s.
+type wifiRadio struct {
+	Signal  int `json:"signal-strength"`
+	RxSpeed int `json:"rx-speed"`
+	TxSpeed int `json:"tx-speed"`
+}
+
+func (r wifiRadio) radio() Radio {
+	return Radio{Signal: r.Signal, RxSpeed: r.RxSpeed * 100, TxSpeed: r.TxSpeed * 100}
+}
+
+type wifiPeers []struct {
+	MAC string `json:"mac-address"`
+	wifiRadio
+}
+
+func (ps wifiPeers) peers() []WifiPeer {
+	var out []WifiPeer
+	for _, p := range ps {
+		out = append(out, WifiPeer{MAC: NormMAC(p.MAC), Radio: p.radio()})
+	}
+	return out
+}
+
+type wifiOper struct {
+	AP *struct {
+		SSID     string `json:"ssid"`
+		Stations struct {
+			Station wifiPeers `json:"station"`
+		} `json:"stations"`
+	} `json:"access-point"`
+	Station *struct {
+		SSID  string `json:"ssid"`
+		BSSID string `json:"bssid"`
+		wifiRadio
+	} `json:"station"`
+	Mesh *struct {
+		ID    string `json:"mesh-id"`
+		Peers struct {
+			Peer wifiPeers `json:"peer"`
+		} `json:"peers"`
+	} `json:"mesh-point"`
+	WDS *struct {
+		wifiRadio
+	} `json:"wds-link"`
+}
+
+func (w *wifiOper) wifi() *Wifi {
+	switch {
+	case w == nil:
+		return nil
+	case w.AP != nil:
+		return &Wifi{Mode: "access-point", SSID: w.AP.SSID, Peers: w.AP.Stations.Station.peers()}
+	case w.Station != nil:
+		return &Wifi{Mode: "station", SSID: w.Station.SSID, BSSID: NormMAC(w.Station.BSSID), Radio: w.Station.radio()}
+	case w.Mesh != nil:
+		return &Wifi{Mode: "mesh-point", SSID: w.Mesh.ID, Peers: w.Mesh.Peers.Peer.peers()}
+	case w.WDS != nil:
+		return &Wifi{Mode: "wds-link", Radio: w.WDS.radio()}
+	}
+	return nil
 }
 
 type PortVLAN struct {
@@ -121,6 +215,7 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 					Speed  string `json:"speed"` // Gbit/s as a decimal
 					Duplex string `json:"duplex"`
 				} `json:"ieee802-ethernet-interface:ethernet"`
+				Wifi *wifiOper `json:"infix-interfaces:wifi"`
 			} `json:"interface"`
 		} `json:"ietf-interfaces:interfaces"`
 	}
@@ -150,6 +245,7 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 			Duplex:     i.Ethernet.Duplex,
 			STP:        i.BridgePort.STP.CIST.State,
 			VLANs:      vlans[i.Name],
+			Wifi:       i.Wifi.wifi(),
 		}
 		if gbps, err := strconv.ParseFloat(i.Ethernet.Speed, 64); err == nil && gbps > 0 {
 			out.Speed = int(gbps*1000 + 0.5)

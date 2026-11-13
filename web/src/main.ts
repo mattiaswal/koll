@@ -24,6 +24,14 @@ function ranges(vids: number[]) {
   return out.join(",");
 }
 
+// wifiText is the map label of a radio link: the network name and the
+// weaker of the two signals, which is what limits the link.
+function wifiText(l: api.Link) {
+  if (!l.wifi) return "";
+  const sig = [l.wifi.a?.signal, l.wifi.b?.signal].filter((s): s is number => !!s);
+  return ["wifi", l.wifi.ssid, sig.length ? `${Math.min(...sig)} dBm` : ""].filter(Boolean).join(" ");
+}
+
 // passing is the VLANs a link carries. With both ends known that is
 // the ones the ends agree on. With one end known it is what that end has.
 function passing(l: api.Link) {
@@ -94,6 +102,7 @@ function applyStyle() {
         "text-background-padding": "2px",
       },
     },
+    { selector: "edge.wifi", style: { "line-style": "dotted", width: 3 } },
     { selector: "edge.mismatch", style: { "line-color": css("--warn"), "line-style": "dashed", color: css("--warn") } },
     { selector: "edge:selected", style: { width: 4, "line-color": css("--text") } },
     { selector: "edge.path", style: { width: 5, "line-color": css("--accent"), color: css("--text") } },
@@ -144,9 +153,9 @@ function render(t: api.Topology) {
           target: l.b.node,
           aPort: l.a.port ?? "",
           bPort: l.b.port ?? "",
-          vlans: passing(l).length ? `VLAN ${ranges(passing(l))}` : "",
+          vlans: [wifiText(l), passing(l).length ? `VLAN ${ranges(passing(l))}` : ""].filter(Boolean).join(", "),
         },
-        classes: l.mismatch ? "mismatch" : "",
+        classes: [l.mismatch ? "mismatch" : "", l.wifi ? "wifi" : ""].join(" "),
       })),
     );
   });
@@ -156,8 +165,13 @@ function render(t: api.Topology) {
       name: "cose",
       animate: false,
       padding: 60,
+      // All nodes start in one spot, so they have to be spread out
+      // first or the result keeps some of them on top of each other.
+      randomize: true,
+      numIter: 3000,
       idealEdgeLength: () => 180,
       nodeRepulsion: () => 600000,
+      nodeOverlap: 40,
       nodeDimensionsIncludeLabels: true,
     } as cytoscape.LayoutOptions).run();
     if (cy.zoom() > 1) cy.zoom({ level: 1, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
@@ -425,6 +439,22 @@ function renderLink(panel: HTMLElement, l: api.Link) {
           ["Spanning tree", x.port.stp],
         ]),
       );
+  }
+
+  if (l.wifi) {
+    const mbit = (k?: number) => (k ? `${k / 1000} Mbit/s` : undefined);
+    panel.append(el("h3", "Wifi"));
+    panel.append(facts([["Kind", l.wifi.kind === "mesh" ? "mesh" : "station on access point"], ["Network", l.wifi.ssid]]));
+    [l.wifi.a, l.wifi.b].forEach((r, i) => {
+      if (!r) return;
+      panel.append(
+        facts([
+          [`Seen by ${ends[i].label}`, r.signal ? `${r.signal} dBm` : "no signal reported"],
+          ["Receives at", mbit(r.rxSpeed)],
+          ["Sends at", mbit(r.txSpeed)],
+        ]),
+      );
+    });
   }
 
   panel.append(el("h3", "VLANs"));
