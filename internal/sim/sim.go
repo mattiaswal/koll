@@ -542,9 +542,24 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case r.Method == http.MethodGet && r.URL.Path == ifPath && r.URL.Query().Get("content") == "config":
-		json.NewEncoder(w).Encode(running())
+		cfg := running()
+		if !d.NoNMDA {
+			// Like Infix, an NMDA server answers /data from the
+			// operational view, where every port with link has a
+			// link-local address nobody configured.
+			raw, _ := json.Marshal(cfg)
+			json.Unmarshal(raw, &cfg)
+			for _, i := range cfg["ietf-interfaces:interfaces"].(obj)["interface"].([]any) {
+				i := i.(obj)
+				if name, _ := i["name"].(string); d.peers[name].dev != nil {
+					merge(i, obj{"ietf-ip:ipv6": obj{"address": []any{obj{"ip": "fe80::1", "prefix-length": 64}}}})
+				}
+			}
+		}
+		json.NewEncoder(w).Encode(cfg)
 		return
-	case r.Method == http.MethodGet && r.URL.Path == "/restconf/ds/ietf-datastores:running" && !d.NoNMDA:
+	case r.Method == http.MethodGet && !d.NoNMDA &&
+		(r.URL.Path == "/restconf/ds/ietf-datastores:running" || r.URL.Path == "/restconf/ds/ietf-datastores:running/ietf-interfaces:interfaces"):
 		json.NewEncoder(w).Encode(running())
 		return
 	case r.Method == http.MethodPut && r.URL.Path == "/restconf/ds/ietf-datastores:startup" && !d.NoNMDA:

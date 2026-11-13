@@ -205,10 +205,25 @@ func (c *Client) GetOper(ctx context.Context, dataPath string, out any) error {
 
 // GetConfig reads running configuration for a data path. An empty path
 // reads the whole datastore.
+//
+// The NMDA running datastore is asked first. On an NMDA server /data is
+// the operational view even with content=config, so it reports values
+// nobody configured, such as link-local addresses.
 func (c *Client) GetConfig(ctx context.Context, dataPath string, out any) error {
 	dataPath = strings.TrimLeft(dataPath, "/")
-	q := "?content=config"
-	return c.Get(ctx, "/data/"+dataPath+q, out)
+	if c.nmda >= 0 {
+		err := c.Get(ctx, "/ds/ietf-datastores:running/"+dataPath, out)
+		if err == nil {
+			c.nmda = 1
+			return nil
+		}
+		// With NMDA still unknown, a 404 can mean either a missing
+		// node or a missing /ds resource, so /data gets to answer.
+		if c.nmda == 1 || !IsNotFound(err) {
+			return err
+		}
+	}
+	return c.Get(ctx, "/data/"+dataPath+"?content=config", out)
 }
 
 // Patch merges body into the resource at path (plain PATCH, RFC 8040 4.6.1).
