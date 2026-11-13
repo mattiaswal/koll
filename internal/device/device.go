@@ -4,7 +4,9 @@ package device
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -329,9 +331,11 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 						PortID:     r.PortID,
 						SystemName: r.SystemName,
 					}
-					if len(r.Mgmt) > 0 {
-						n.MgmtAddress = r.Mgmt[0].Address
+					var addrs []string
+					for _, m := range r.Mgmt {
+						addrs = append(addrs, m.Address)
 					}
+					n.MgmtAddress = mgmtAddress(addrs)
 					info.Neighbors = append(info.Neighbors, n)
 				}
 			}
@@ -393,6 +397,44 @@ func (m yangModule) addTo(set map[string]bool) {
 	for _, s := range m.Submodule {
 		set[s.Name] = true
 	}
+}
+
+// mgmtAddress picks the address to reach a neighbor on from what it
+// advertises over LLDP. The YANG model has the address as raw bytes in
+// hex, C0A80001 for 192.168.0.1, and Infix sends it that way. An address
+// in ordinary text is taken as it is. IPv4 is preferred. A link-local
+// address is of no use without knowing the interface and is left out.
+func mgmtAddress(addrs []string) string {
+	best := ""
+	for _, a := range addrs {
+		a = strings.TrimSpace(a)
+		if raw, err := hex.DecodeString(a); err == nil && (len(raw) == 4 || len(raw) == 16) {
+			ip, _ := netip.AddrFromSlice(raw)
+			if ip.IsLinkLocalUnicast() {
+				continue
+			}
+			if ip.Is4() {
+				return ip.String()
+			}
+			if best == "" {
+				best = "[" + ip.String() + "]"
+			}
+			continue
+		}
+		if ip, err := netip.ParseAddr(a); err == nil {
+			if ip.IsLinkLocalUnicast() {
+				continue
+			}
+			if ip.Is4() {
+				return a
+			}
+			a = "[" + a + "]"
+		}
+		if best == "" && a != "" {
+			best = a
+		}
+	}
+	return best
 }
 
 // shortIdentity drops the module prefix from an identityref value.

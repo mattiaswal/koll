@@ -98,8 +98,10 @@ func main() {
 			return
 		}
 		s.Spread(ctx, *seed)
-		// LLDP normally leads from the first device to all the others.
-		// Add any it did not reach, so the network is complete anyway.
+		// When the devices advertise a management address over LLDP,
+		// the first one leads to all the others. Older Infix reports
+		// neighbors without an address, and then there is nothing to
+		// follow. The addresses are known here, so use them.
 		missing := 0
 		for _, d := range rest {
 			if _, err := proj.Add(d); err == nil {
@@ -107,7 +109,7 @@ func main() {
 			}
 		}
 		if missing > 0 {
-			log.Printf("%d devices were not found through LLDP and were added by address", missing)
+			log.Printf("%d devices could not be reached by following LLDP from the first one and were added by their known addresses. Older Infix reports its neighbors without a management address.", missing)
 			s.ProbeAll(ctx)
 		}
 	}()

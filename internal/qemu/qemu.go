@@ -136,6 +136,17 @@ func Start(ctx context.Context, cfg Config) (*Lab, error) {
 		return nil, err
 	}
 
+	// Two of these networks at once would share addresses on the
+	// bridge and ports on the host, and break each other. QEMU binds
+	// the link ports so that a second one gets them too, so look first.
+	for i := 0; i < 2*len(links); i++ {
+		c, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: cfg.BasePort + i})
+		if err != nil {
+			return nil, fmt.Errorf("UDP port %d is in use. Is another koll -qemu running? Only one can run at a time", cfg.BasePort+i)
+		}
+		c.Close()
+	}
+
 	dir, err := os.MkdirTemp("", "koll-qemu-")
 	if err != nil {
 		return nil, err
