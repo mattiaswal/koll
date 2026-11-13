@@ -278,6 +278,29 @@ func TestVLANLongPath(t *testing.T) {
 	}
 }
 
+// Picking the uplink at both ends gives a VLAN that is tagged all the
+// way, with no access port anywhere.
+func TestVLANBetweenUplinks(t *testing.T) {
+	s, n, ids := demo(t)
+	var res struct {
+		Plan    vlan.Plan      `json:"plan"`
+		Results []vlan.Outcome `json:"results"`
+	}
+	post(t, s, "/api/vlan/apply", request(ids, "access1", "e1", "access2", "e1", 50), &res, 200)
+	if len(res.Results) != 4 || len(res.Plan.Devices[0].Warnings) != 1 {
+		t.Fatalf("results %+v, first device %+v", res.Results, res.Plan.Devices[0])
+	}
+	for name, ports := range map[string]int{"access1": 1, "dist1": 2, "dist2": 2, "access2": 1} {
+		tagged, untagged := vlanOf(dev(n, name), 50)
+		if len(tagged) != ports || untagged != nil {
+			t.Errorf("%s: tagged %v untagged %v, want %d tagged and none untagged", name, tagged, untagged, ports)
+		}
+	}
+	if port, _ := dev(n, "access1").Config("e1")["infix-interfaces:bridge-port"].(map[string]any); port["pvid"] != nil {
+		t.Errorf("access1 e1 got a pvid: %v", port)
+	}
+}
+
 func TestVLANSameSwitch(t *testing.T) {
 	s, n, ids := demo(t)
 	post(t, s, "/api/vlan/apply", request(ids, "core1", "e5", "core1", "e6", 30), nil, 200)
@@ -298,7 +321,6 @@ func TestVLANRefusals(t *testing.T) {
 		{"vid", request(ids, "core1", "e5", "core2", "e5", 4095), "1 to 4094"},
 		{"port", request(ids, "core1", "e99", "core2", "e5", 10), "no port"},
 		{"same", request(ids, "core1", "e5", "core1", "e5", 10), "same port"},
-		{"uplink", request(ids, "core1", "e1", "core2", "e5", 10), "cannot be an end"},
 	} {
 		if body := post(t, s, "/api/vlan/plan", tc.req, nil, 400); !strings.Contains(body, tc.want) {
 			t.Errorf("%s: got %s, want %q", tc.name, body, tc.want)

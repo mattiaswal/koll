@@ -12,8 +12,9 @@ import (
 	"github.com/mattiaswal/koll/internal/topology"
 )
 
-// Request asks for VLAN VID between two edge ports. Both ends are
-// untagged access ports. The links between them carry the VLAN tagged.
+// Request asks for VLAN VID between two ports. An end becomes an
+// untagged access port, unless it is the link towards the other end.
+// The links between the ends carry the VLAN tagged.
 type Request struct {
 	A   topology.End `json:"a"`
 	B   topology.End `json:"b"`
@@ -152,14 +153,21 @@ func Route(g *topology.Graph, req Request) ([]Hop, []topology.Link, error) {
 	last := &hops[len(hops)-1]
 	last.Untagged = append(last.Untagged, req.B.Port)
 
-	for _, h := range hops {
+	// An end picked on the link towards the other end is not an access
+	// port. The VLAN just reaches that switch tagged.
+	for i := range hops {
+		h := &hops[i]
+		keep := []string{}
 		for _, u := range h.Untagged {
+			trunk := false
 			for _, t := range h.Tagged {
-				if u == t {
-					return nil, nil, fmt.Errorf("%s port %s is the link to the next switch and cannot be an end", label(h.Node), u)
-				}
+				trunk = trunk || u == t
+			}
+			if !trunk {
+				keep = append(keep, u)
 			}
 		}
+		h.Untagged = keep
 	}
 	return hops, links, nil
 }
@@ -186,6 +194,17 @@ func Make(ctx context.Context, g *topology.Graph, req Request, dial Dial) (*Plan
 	p := &Plan{VID: req.VID, Links: links, OK: true}
 	for _, h := range hops {
 		dp := &DevicePlan{Hop: h, Label: h.Node, Changes: []string{}}
+		for _, e := range []topology.End{req.A, req.B} {
+			if e.Node != h.Node {
+				continue
+			}
+			for _, t := range h.Tagged {
+				if t == e.Port {
+					dp.Warnings = append(dp.Warnings, fmt.Sprintf(
+						"%s is the link towards the other end, so the VLAN stays tagged on it and no access port is set here.", t))
+				}
+			}
+		}
 		driver := ""
 		for _, n := range g.Nodes {
 			if n.ID == h.Node {

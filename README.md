@@ -35,9 +35,11 @@ warning colour.
 
 Press New VLAN, click the switch at one end and pick its port, do the
 same at the other end, and give a VLAN ID. Preview shows the path and
-what changes on each switch. The two picked ports become untagged access
-ports. Every link between them carries the VLAN tagged, also on the
-switches you never clicked. Apply writes it to running config, and to
+what changes on each switch. A picked port becomes an untagged access
+port. If you pick the uplink, the port towards the other end, the VLAN
+just arrives tagged on it and no access port is set. Every link between
+the ends carries the VLAN tagged, also on the switches you never
+clicked. Apply writes it to running config, and to
 startup if you tick the box.
 
 Limits so far:
