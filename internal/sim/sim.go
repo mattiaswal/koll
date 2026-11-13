@@ -234,7 +234,7 @@ func (d *Device) modules() []string {
 	}
 	return []string{
 		"ietf-system", "ietf-interfaces", "ietf-ip", "ietf-hardware",
-		"ieee802-dot1ab-lldp", "infix-interfaces", "infix-if-bridge",
+		"ieee802-dot1ab-lldp", "infix-interfaces",
 	}
 }
 
@@ -258,7 +258,12 @@ func (d *Device) oper(node string) (any, bool) {
 	case "ietf-yang-library:yang-library":
 		var mods []obj
 		for _, m := range d.modules() {
-			mods = append(mods, obj{"name": m, "revision": "2026-01-01"})
+			mod := obj{"name": m, "revision": "2026-01-01"}
+			if m == "infix-interfaces" {
+				// Like real Infix, the bridge model is a submodule.
+				mod["submodule"] = []obj{{"name": "infix-if-bridge", "revision": "2026-01-01"}}
+			}
+			mods = append(mods, mod)
 		}
 		return obj{"module-set": []obj{{"name": "complete", "module": mods}}}, true
 

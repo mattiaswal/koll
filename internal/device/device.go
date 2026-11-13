@@ -15,7 +15,7 @@ import (
 // Driver names. A driver decides how intent such as a VLAN membership is
 // written as config on the device.
 const (
-	DriverInfix   = "infix"   // infix-if-bridge
+	DriverInfix   = "infix"   // infix-interfaces with its bridge submodule
 	DriverDot1Q   = "dot1q"   // ieee802-dot1q-bridge
 	DriverGeneric = "generic" // no known bridge model
 )
@@ -199,7 +199,9 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 	}
 	info.Modules = len(mods)
 	switch {
-	case mods["infix-if-bridge"]:
+	// The bridge model is a submodule of infix-interfaces. A device
+	// that leaves submodules out of its library is still Infix.
+	case mods["infix-if-bridge"] || mods["infix-interfaces"]:
 		info.Driver = DriverInfix
 	case mods["ieee802-dot1q-bridge"]:
 		info.Driver = DriverDot1Q
@@ -338,17 +340,16 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 	return info, nil
 }
 
-// modules returns the set of YANG module names the device implements. It
-// reads the RFC 8525 tree and falls back to the older modules-state.
+// modules returns the set of YANG module and submodule names the device
+// implements. It reads the RFC 8525 tree and falls back to the older
+// modules-state.
 func modules(ctx context.Context, c *restconf.Client) (map[string]bool, error) {
 	set := map[string]bool{}
 
 	var lib struct {
 		Library struct {
 			ModuleSet []struct {
-				Module []struct {
-					Name string `json:"name"`
-				} `json:"module"`
+				Module []yangModule `json:"module"`
 			} `json:"module-set"`
 		} `json:"ietf-yang-library:yang-library"`
 	}
@@ -356,7 +357,7 @@ func modules(ctx context.Context, c *restconf.Client) (map[string]bool, error) {
 	if err == nil {
 		for _, ms := range lib.Library.ModuleSet {
 			for _, m := range ms.Module {
-				set[m.Name] = true
+				m.addTo(set)
 			}
 		}
 		if len(set) > 0 {
@@ -368,18 +369,30 @@ func modules(ctx context.Context, c *restconf.Client) (map[string]bool, error) {
 
 	var old struct {
 		State struct {
-			Module []struct {
-				Name string `json:"name"`
-			} `json:"module"`
+			Module []yangModule `json:"module"`
 		} `json:"ietf-yang-library:modules-state"`
 	}
 	if err := c.GetOper(ctx, "ietf-yang-library:modules-state", &old); err != nil {
 		return nil, err
 	}
 	for _, m := range old.State.Module {
-		set[m.Name] = true
+		m.addTo(set)
 	}
 	return set, nil
+}
+
+type yangModule struct {
+	Name      string `json:"name"`
+	Submodule []struct {
+		Name string `json:"name"`
+	} `json:"submodule"`
+}
+
+func (m yangModule) addTo(set map[string]bool) {
+	set[m.Name] = true
+	for _, s := range m.Submodule {
+		set[s.Name] = true
+	}
 }
 
 // shortIdentity drops the module prefix from an identityref value.
