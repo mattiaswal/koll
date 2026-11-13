@@ -100,6 +100,37 @@ func DemoWifi() *Network {
 	return n
 }
 
+// Lab is the network behind the -sim flag. It is deep enough that a
+// VLAN between two access switches has to cross many others:
+//
+//	core1 ---- core2
+//	  |          |
+//	dist1 ---- dist2
+//	  |          |
+//	access1    access2
+//	  |          |
+//	access3    access4 ~wifi~ remote1
+//	  |
+//	access5
+func Lab() *Network {
+	n := New()
+	sw := map[string]*Device{}
+	for _, name := range []string{"core1", "core2", "dist1", "dist2", "access1", "access2", "access3", "access4", "access5"} {
+		sw[name] = n.Add(name, 8)
+	}
+	n.Link(sw["core1"], "e1", sw["core2"], "e1")
+	n.Link(sw["core2"], "e2", sw["dist2"], "e1")
+	n.Link(sw["dist2"], "e2", sw["dist1"], "e2")
+	n.Link(sw["dist1"], "e1", sw["core1"], "e2")
+	n.Link(sw["dist1"], "e3", sw["access1"], "e1")
+	n.Link(sw["dist2"], "e3", sw["access2"], "e1")
+	n.Link(sw["access1"], "e2", sw["access3"], "e1")
+	n.Link(sw["access3"], "e2", sw["access5"], "e1")
+	n.Link(sw["access2"], "e2", sw["access4"], "e1")
+	n.Wifi(sw["access4"], n.Add("remote1", 4), "backhaul")
+	return n
+}
+
 func (d *Device) wlanMAC() string { return d.portMAC(200) }
 
 func (n *Network) Start() {

@@ -227,6 +227,57 @@ func TestVLANNotOverWifi(t *testing.T) {
 	}
 }
 
+// In the lab network the two far access switches are seven switches
+// apart, and the five between them all get the VLAN.
+func TestVLANLongPath(t *testing.T) {
+	n := sim.Lab()
+	n.Start()
+	defer n.Close()
+
+	proj, _ := project.Open("")
+	s := server.New(proj, fstest.MapFS{})
+	var g struct {
+		Nodes []struct {
+			ID, Label string
+			Managed   bool
+		}
+	}
+	post(t, s, "/api/devices", map[string]string{
+		"address": n.Devices[0].Address(), "username": sim.User, "password": sim.Pass,
+	}, &g, 200)
+	ids := map[string]string{}
+	for _, node := range g.Nodes {
+		if node.Managed {
+			ids[node.Label] = node.ID
+		}
+	}
+	if len(ids) != 10 {
+		t.Fatalf("spread found %d devices, want 10", len(ids))
+	}
+
+	var res struct {
+		Results []vlan.Outcome `json:"results"`
+	}
+	post(t, s, "/api/vlan/apply", request(ids, "access5", "e5", "access4", "e5", 40), &res, 200)
+	var path []string
+	for _, o := range res.Results {
+		if o.Status != "applied" {
+			t.Fatalf("outcome %+v", o)
+		}
+		path = append(path, o.Label)
+	}
+	want := []string{"access5", "access3", "access1", "dist1", "dist2", "access2", "access4"}
+	if !reflect.DeepEqual(path, want) {
+		t.Fatalf("path %v, want %v", path, want)
+	}
+	for _, name := range want[1:6] {
+		tagged, untagged := vlanOf(dev(n, name), 40)
+		if len(tagged) != 2 || untagged != nil {
+			t.Errorf("%s: tagged %v untagged %v, want two tagged ports", name, tagged, untagged)
+		}
+	}
+}
+
 func TestVLANSameSwitch(t *testing.T) {
 	s, n, ids := demo(t)
 	post(t, s, "/api/vlan/apply", request(ids, "core1", "e5", "core1", "e6", 30), nil, 200)

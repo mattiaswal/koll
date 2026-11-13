@@ -29,7 +29,7 @@ func main() {
 	}
 	var seed *project.Device
 	if *demo {
-		n := sim.DemoWifi()
+		n := sim.Lab()
 		n.Start()
 		defer n.Close()
 		d, err := proj.Add(project.Device{Address: n.Devices[0].Address(), Username: sim.User, Password: sim.Pass})

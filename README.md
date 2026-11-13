@@ -12,7 +12,7 @@ Needs Go and Node.js.
 
     make
     ./koll            # serves http://127.0.0.1:8080, project in network.json
-    ./koll -sim       # seven simulated switches, nothing saved
+    ./koll -sim       # ten simulated switches, nothing saved
 
 Add one device by address. Its credentials are tried on every LLDP
 neighbor it reports, and on theirs, so one device usually brings in the
