@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/mattiaswal/koll/internal/restconf"
@@ -37,6 +38,20 @@ type Interface struct {
 	OperStatus string `json:"operStatus"`
 	MAC        string `json:"mac,omitempty"`
 	Bridge     string `json:"bridge,omitempty"`
+	// Speed is in Mbit/s, zero when the device does not say.
+	Speed  int    `json:"speed,omitempty"`
+	Duplex string `json:"duplex,omitempty"`
+	// STP is the spanning tree state of a bridge port, such as
+	// forwarding or blocking.
+	STP string `json:"stp,omitempty"`
+	// VLANs is what the port is a member of in its bridge, read from
+	// operational state.
+	VLANs []PortVLAN `json:"vlans,omitempty"`
+}
+
+type PortVLAN struct {
+	VID    int  `json:"vid"`
+	Tagged bool `json:"tagged"`
 }
 
 // Neighbor is one LLDP neighbor seen on a local port.
@@ -87,21 +102,60 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 				MAC        string `json:"phys-address"`
 				BridgePort struct {
 					Bridge string `json:"bridge"`
+					STP    struct {
+						CIST struct {
+							State string `json:"state"`
+						} `json:"cist"`
+					} `json:"stp"`
 				} `json:"infix-interfaces:bridge-port"`
+				Bridge struct {
+					VLANs struct {
+						VLAN []struct {
+							VID      int      `json:"vid"`
+							Untagged []string `json:"untagged"`
+							Tagged   []string `json:"tagged"`
+						} `json:"vlan"`
+					} `json:"vlans"`
+				} `json:"infix-interfaces:bridge"`
+				Ethernet struct {
+					Speed  string `json:"speed"` // Gbit/s as a decimal
+					Duplex string `json:"duplex"`
+				} `json:"ieee802-ethernet-interface:ethernet"`
 			} `json:"interface"`
 		} `json:"ietf-interfaces:interfaces"`
 	}
 	if err := c.GetOper(ctx, "ietf-interfaces:interfaces", &ifs); err != nil {
 		return nil, fmt.Errorf("interfaces: %w", err)
 	}
+	// A bridge lists its member ports per VLAN. Turn that around to
+	// the VLANs of each port.
+	vlans := map[string][]PortVLAN{}
 	for _, i := range ifs.Interfaces.Interface {
-		info.Interfaces = append(info.Interfaces, Interface{
+		for _, v := range i.Bridge.VLANs.VLAN {
+			for _, p := range v.Untagged {
+				vlans[p] = append(vlans[p], PortVLAN{VID: v.VID})
+			}
+			for _, p := range v.Tagged {
+				vlans[p] = append(vlans[p], PortVLAN{VID: v.VID, Tagged: true})
+			}
+		}
+	}
+	for _, i := range ifs.Interfaces.Interface {
+		out := Interface{
 			Name:       i.Name,
 			Type:       shortIdentity(i.Type),
 			OperStatus: i.OperStatus,
 			MAC:        NormMAC(i.MAC),
 			Bridge:     i.BridgePort.Bridge,
-		})
+			Duplex:     i.Ethernet.Duplex,
+			STP:        i.BridgePort.STP.CIST.State,
+			VLANs:      vlans[i.Name],
+		}
+		if gbps, err := strconv.ParseFloat(i.Ethernet.Speed, 64); err == nil && gbps > 0 {
+			out.Speed = int(gbps*1000 + 0.5)
+		}
+		sort.Slice(out.VLANs, func(a, b int) bool { return out.VLANs[a].VID < out.VLANs[b].VID })
+		info.Interfaces = append(info.Interfaces, out)
 	}
 	sort.Slice(info.Interfaces, func(a, b int) bool {
 		return natLess(info.Interfaces[a].Name, info.Interfaces[b].Name)

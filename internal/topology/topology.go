@@ -37,6 +37,20 @@ type End struct {
 type Link struct {
 	A End `json:"a"`
 	B End `json:"b"`
+	// VLANs is every VLAN that either end has on its port. It is only
+	// filled in for ends that are managed.
+	VLANs []LinkVLAN `json:"vlans,omitempty"`
+	// Mismatch is set when both ends are known and they do not agree
+	// on the VLANs, so some traffic is dropped on the way.
+	Mismatch bool `json:"mismatch,omitempty"`
+}
+
+// LinkVLAN is how one VLAN is carried at each end of a link: "tagged",
+// "untagged", or empty when that end does not have it.
+type LinkVLAN struct {
+	VID int    `json:"vid"`
+	A   string `json:"a,omitempty"`
+	B   string `json:"b,omitempty"`
 }
 
 type Graph struct {
@@ -161,9 +175,56 @@ func Build(devs []Device) *Graph {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		g.Links = append(g.Links, *links[k])
+		l := *links[k]
+		annotate(&l, info)
+		g.Links = append(g.Links, l)
 	}
 	return g
+}
+
+// annotate fills in the VLANs of a link from the port at each end.
+func annotate(l *Link, info map[string]*device.Info) {
+	a, b := port(info[l.A.Node], l.A.Port), port(info[l.B.Node], l.B.Port)
+	modes := map[int]*LinkVLAN{}
+	var vids []int
+	add := func(p *device.Interface, set func(*LinkVLAN, string)) {
+		if p == nil {
+			return
+		}
+		for _, v := range p.VLANs {
+			if modes[v.VID] == nil {
+				modes[v.VID] = &LinkVLAN{VID: v.VID}
+				vids = append(vids, v.VID)
+			}
+			mode := "untagged"
+			if v.Tagged {
+				mode = "tagged"
+			}
+			set(modes[v.VID], mode)
+		}
+	}
+	add(a, func(v *LinkVLAN, m string) { v.A = m })
+	add(b, func(v *LinkVLAN, m string) { v.B = m })
+	sort.Ints(vids)
+	for _, vid := range vids {
+		v := *modes[vid]
+		l.VLANs = append(l.VLANs, v)
+		if a != nil && b != nil && v.A != v.B {
+			l.Mismatch = true
+		}
+	}
+}
+
+func port(info *device.Info, name string) *device.Interface {
+	if info == nil || name == "" {
+		return nil
+	}
+	for i := range info.Interfaces {
+		if info.Interfaces[i].Name == name {
+			return &info.Interfaces[i]
+		}
+	}
+	return nil
 }
 
 // resolvePort turns an LLDP port-id into an interface name on the peer.

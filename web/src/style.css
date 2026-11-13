@@ -51,7 +51,7 @@ main { flex: 1; display: flex; min-height: 0; }
   width: 340px; max-width: 45vw; overflow: auto; padding: 14px 16px;
   background: var(--surface); border-left: 1px solid var(--line);
 }
-#panel:empty::before { content: "Select a device on the map."; color: var(--muted); }
+#panel:empty::before { content: "Select a device or a link on the map."; color: var(--muted); }
 #panel h2 { font-size: 15px; margin: 0 0 8px; overflow-wrap: anywhere; }
 #panel .error { color: var(--bad); overflow-wrap: anywhere; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 12px; }
@@ -62,7 +62,8 @@ th, td { text-align: left; padding: 3px 6px 3px 0; border-bottom: 1px solid var(
 th { color: var(--muted); font-weight: 500; }
 #vlanbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
 #vlanbox h2 { margin-bottom: 6px; }
-#vlanbox h3 { font-size: 14px; margin: 10px 0 2px; }
+#panel h3 { font-size: 14px; margin: 10px 0 2px; }
+tr.warn td { color: var(--warn); }
 #vlanbox ul { margin: 0 0 6px; padding-left: 18px; }
 #vlanbox p { margin: 4px 0; }
 #vlanbox input[type=number] { width: 90px; }

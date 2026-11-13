@@ -157,14 +157,25 @@ func (d *Device) oper(node string) (any, bool) {
 				"oper-status":  st,
 				"phys-address": d.portMAC(i + 1),
 			}
-			if bp, ok := d.ifcfg[p]["infix-interfaces:bridge-port"]; ok {
-				o["infix-interfaces:bridge-port"] = bp
+			if st == "up" {
+				o["ieee802-ethernet-interface:ethernet"] = obj{"auto-negotiation": obj{"enable": true}, "speed": "1.000", "duplex": "full"}
+			}
+			if bp, ok := d.ifcfg[p]["infix-interfaces:bridge-port"].(obj); ok {
+				port := obj{"bridge": bp["bridge"]}
+				if st == "up" {
+					port["stp"] = obj{"cist": obj{"state": "forwarding"}}
+				}
+				o["infix-interfaces:bridge-port"] = port
 			}
 			ifs = append(ifs, o)
 		}
 		for _, c := range d.config() {
 			if t, _ := c["type"].(string); strings.HasSuffix(t, ":bridge") {
-				ifs = append(ifs, obj{"name": c["name"], "type": t, "oper-status": "up"})
+				br := obj{"name": c["name"], "type": t, "oper-status": "up"}
+				if b, ok := c["infix-interfaces:bridge"]; ok {
+					br["infix-interfaces:bridge"] = b
+				}
+				ifs = append(ifs, br)
 			}
 		}
 		return obj{"interface": ifs}, true

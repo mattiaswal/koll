@@ -140,6 +140,35 @@ func TestVLANAcrossSwitches(t *testing.T) {
 		t.Error("core1 is off the path and was touched")
 	}
 
+	// Read back from operational state, the three links on the path
+	// carry the VLAN tagged at both ends and no other link has it.
+	var topo struct {
+		Links []struct {
+			A, B  struct{ Node, Port string }
+			VLANs []struct {
+				VID  int
+				A, B string
+			}
+			Mismatch bool
+		}
+	}
+	post(t, s, "/api/refresh", nil, &topo, 200)
+	carrying := 0
+	for _, l := range topo.Links {
+		if l.Mismatch {
+			t.Errorf("link %+v has a VLAN mismatch", l)
+		}
+		for _, v := range l.VLANs {
+			if v.VID != 10 || v.A != "tagged" || v.B != "tagged" {
+				t.Errorf("link %+v: unexpected VLAN %+v", l, v)
+			}
+			carrying++
+		}
+	}
+	if carrying != 3 {
+		t.Errorf("%d links carry VLAN 10, want 3", carrying)
+	}
+
 	// The same request again has nothing left to do.
 	post(t, s, "/api/vlan/plan", req, &plan, 200)
 	for _, d := range plan.Devices {

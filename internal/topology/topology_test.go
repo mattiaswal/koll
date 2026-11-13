@@ -41,7 +41,7 @@ func TestDemoNetwork(t *testing.T) {
 	want := topology.Link{A: topology.End{Node: "dist1", Port: "e3"}, B: topology.End{Node: "access1", Port: "e1"}}
 	found := false
 	for _, l := range g.Links {
-		if l == want || (l.A == want.B && l.B == want.A) {
+		if (l.A == want.A && l.B == want.B) || (l.A == want.B && l.B == want.A) {
 			found = true
 		}
 	}

@@ -4,6 +4,10 @@ export interface Interface {
   operStatus: string;
   mac?: string;
   bridge?: string;
+  speed?: number; // Mbit/s
+  duplex?: string;
+  stp?: string;
+  vlans?: { vid: number; tagged: boolean }[];
 }
 
 export interface Info {
@@ -31,9 +35,17 @@ export interface End {
   port?: string;
 }
 
+export interface LinkVlan {
+  vid: number;
+  a?: string;
+  b?: string;
+}
+
 export interface Link {
   a: End;
   b: End;
+  vlans?: LinkVlan[];
+  mismatch?: boolean;
 }
 
 export interface Pos {

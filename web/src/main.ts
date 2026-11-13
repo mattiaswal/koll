@@ -6,6 +6,30 @@ const css = (name: string) => getComputedStyle(document.documentElement).getProp
 
 let topo: api.Topology = { nodes: [], links: [], layout: {} };
 let selected: string | null = null;
+let selectedLink: string | null = null;
+
+// linkKey names a link by its ends, since the order of links can change
+// between reads.
+const linkKey = (l: api.Link) => `${l.a.node}/${l.a.port ?? ""}|${l.b.node}/${l.b.port ?? ""}`;
+
+// ranges writes VLAN IDs short, 10,20-22.
+function ranges(vids: number[]) {
+  const out: string[] = [];
+  for (let i = 0; i < vids.length; i++) {
+    let j = i;
+    while (j + 1 < vids.length && vids[j + 1] === vids[j] + 1) j++;
+    out.push(j > i ? `${vids[i]}-${vids[j]}` : `${vids[i]}`);
+    i = j;
+  }
+  return out.join(",");
+}
+
+// passing is the VLANs a link carries. With both ends known that is
+// the ones the ends agree on. With one end known it is what that end has.
+function passing(l: api.Link) {
+  const both = topo.nodes.find((n) => n.id === l.a.node)?.info && topo.nodes.find((n) => n.id === l.b.node)?.info;
+  return (l.vlans ?? []).filter((v) => (both ? v.a && v.a === v.b : true)).map((v) => v.vid);
+}
 
 // vlan is the VLAN being set up, or null outside VLAN mode. The user
 // picks a port on each end switch. The switches between are worked out
@@ -57,6 +81,8 @@ function applyStyle() {
         width: 2,
         "line-color": css("--muted"),
         "curve-style": "bezier",
+        label: "data(vlans)",
+        "text-rotation": "autorotate",
         "source-label": "data(aPort)",
         "target-label": "data(bPort)",
         "source-text-offset": 42,
@@ -68,6 +94,8 @@ function applyStyle() {
         "text-background-padding": "2px",
       },
     },
+    { selector: "edge.mismatch", style: { "line-color": css("--warn"), "line-style": "dashed", color: css("--warn") } },
+    { selector: "edge:selected", style: { width: 4, "line-color": css("--text") } },
     { selector: "edge.path", style: { width: 5, "line-color": css("--accent"), color: css("--text") } },
   ]);
 }
@@ -109,7 +137,16 @@ function render(t: api.Topology) {
     cy.add(
       t.links.map((l, i) => ({
         group: "edges" as const,
-        data: { id: `l${i}`, source: l.a.node, target: l.b.node, aPort: l.a.port ?? "", bPort: l.b.port ?? "" },
+        data: {
+          id: `l${i}`,
+          key: linkKey(l),
+          source: l.a.node,
+          target: l.b.node,
+          aPort: l.a.port ?? "",
+          bPort: l.b.port ?? "",
+          vlans: passing(l).length ? `VLAN ${ranges(passing(l))}` : "",
+        },
+        classes: l.mismatch ? "mismatch" : "",
       })),
     );
   });
@@ -133,6 +170,9 @@ function render(t: api.Topology) {
 
   if (selected && cy.getElementById(selected).nonempty()) cy.getElementById(selected).select();
   else selected = null;
+  const edge = cy.edges().filter((e) => e.data("key") === selectedLink);
+  if (selectedLink && edge.nonempty()) edge.select();
+  else selectedLink = null;
   markPath();
   renderPanel();
 }
@@ -162,9 +202,10 @@ function persist(nodes: cytoscape.NodeCollection) {
 }
 
 cy.on("dragfree", "node", (e) => persist(e.target));
-cy.on("select unselect", "node", () => {
-  const sel = cy.nodes(":selected");
-  selected = sel.length === 1 ? sel[0].id() : null;
+cy.on("select unselect", "node, edge", () => {
+  const sel = cy.elements(":selected");
+  selected = sel.length === 1 && sel[0].isNode() ? sel[0].id() : null;
+  selectedLink = sel.length === 1 && sel[0].isEdge() ? sel[0].data("key") : null;
   renderPanel();
 });
 
@@ -360,11 +401,60 @@ function renderVlan() {
   return box;
 }
 
+const speedText = (p?: api.Interface) =>
+  p?.speed ? (p.speed >= 1000 ? `${p.speed / 1000} Gbit/s` : `${p.speed} Mbit/s`) + (p.duplex ? `, ${p.duplex} duplex` : "") : undefined;
+
+// renderLink shows what each end of a link reports: state, speed,
+// spanning tree, and how every VLAN is carried.
+function renderLink(panel: HTMLElement, l: api.Link) {
+  const ends = [l.a, l.b].map((e) => {
+    const node = topo.nodes.find((n) => n.id === e.node);
+    return { e, node, label: node?.label ?? e.node, port: node?.info?.interfaces.find((p) => p.name === e.port) };
+  });
+  panel.append(el("h2", ends.map((x) => x.label + (x.e.port ? ` ${x.e.port}` : "")).join(" to ")));
+  for (const x of ends) {
+    panel.append(el("h3", x.label + (x.e.port ? ` ${x.e.port}` : "")));
+    if (!x.node?.managed) panel.append(el("p", "Not managed, nothing is read from this end.", "hint"));
+    else if (!x.port) panel.append(el("p", x.e.port ? "The port could not be read." : "The port on this end is not known.", "hint"));
+    else
+      panel.append(
+        facts([
+          ["Link", x.port.operStatus],
+          ["Speed", speedText(x.port)],
+          ["Bridge", x.port.bridge],
+          ["Spanning tree", x.port.stp],
+        ]),
+      );
+  }
+
+  panel.append(el("h3", "VLANs"));
+  const both = ends.every((x) => x.port);
+  if (!l.vlans?.length) {
+    panel.append(el("p", ends.some((x) => x.port) ? "No VLAN is set on this link." : "Unknown.", "hint"));
+    return;
+  }
+  const table = el("table");
+  const head = el("tr");
+  head.append(el("th", "VLAN"), el("th", ends[0].label), el("th", ends[1].label));
+  table.append(head);
+  for (const v of l.vlans) {
+    const tr = el("tr");
+    const cell = (mode: string | undefined, known: boolean) => el("td", mode ?? (known ? "missing" : "unknown"), mode ? "" : "hint");
+    tr.append(el("td", String(v.vid)), cell(v.a, !!ends[0].port), cell(v.b, !!ends[1].port));
+    if (both && v.a !== v.b) tr.className = "warn";
+    table.append(tr);
+  }
+  panel.append(table);
+  if (l.mismatch) panel.append(el("p", "The ends do not agree. Only VLANs set the same way on both ends pass.", "warn"));
+}
+
 function renderPanel() {
   const panel = $("#panel");
   panel.replaceChildren();
   $("#vlan").hidden = vlan !== null;
   if (vlan) panel.append(renderVlan());
+  const link = topo.links.find((l) => linkKey(l) === selectedLink);
+  if (link) renderLink(panel, link);
   const node = topo.nodes.find((n) => n.id === selected);
   if (!node) return;
 
@@ -401,12 +491,12 @@ function renderPanel() {
     const peer = peers(node.id);
     const table = el("table");
     const head = el("tr");
-    head.append(el("th", "Port"), el("th", "Type"), el("th", "Link"), el("th", "Connected to"));
+    head.append(el("th", "Port"), el("th", "Type"), el("th", "Link"), el("th", "VLANs"), el("th", "Connected to"));
     if (vlan) head.append(el("th"));
     table.append(head);
     for (const p of i.interfaces) {
       const tr = el("tr");
-      tr.append(el("td", p.name), el("td", p.type), el("td", p.operStatus, p.operStatus === "up" ? "up" : "down"), el("td", peer.get(p.name) ?? ""));
+      tr.append(el("td", p.name), el("td", p.type), el("td", p.operStatus, p.operStatus === "up" ? "up" : "down"), el("td", (p.vlans ?? []).map((v) => v.vid + (v.tagged ? "t" : "u")).join(" ")), el("td", peer.get(p.name) ?? ""));
       if (vlan) {
         const td = el("td");
         // Any port can be an end, also one with a neighbor, since the
