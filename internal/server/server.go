@@ -27,18 +27,23 @@ type Server struct {
 	proj *project.Project
 	mux  *http.ServeMux
 
+	// SSHAddr gives the SSH address for a device address. The default
+	// is the same host on port 22.
+	SSHAddr func(address string) string
+
 	mu     sync.Mutex
 	probes map[string]probe
 }
 
 // New returns the API handler. ui is the built web frontend.
 func New(proj *project.Project, ui fs.FS) *Server {
-	s := &Server{proj: proj, mux: http.NewServeMux(), probes: map[string]probe{}}
+	s := &Server{proj: proj, mux: http.NewServeMux(), probes: map[string]probe{}, SSHAddr: sshAddr}
 	s.mux.HandleFunc("GET /api/topology", s.getTopology)
 	s.mux.HandleFunc("POST /api/refresh", s.refresh)
 	s.mux.HandleFunc("POST /api/devices", s.addDevice)
 	s.mux.HandleFunc("DELETE /api/devices/{id}", s.removeDevice)
 	s.mux.HandleFunc("PUT /api/layout", s.putLayout)
+	s.mux.HandleFunc("GET /api/console/{id}", s.console)
 	s.mux.HandleFunc("POST /api/vlan/route", s.routeVLAN)
 	s.mux.HandleFunc("POST /api/vlan/plan", s.planVLAN)
 	s.mux.HandleFunc("POST /api/vlan/apply", s.applyVLAN)
@@ -47,7 +52,7 @@ func New(proj *project.Project, ui fs.FS) *Server {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.mux.ServeHTTP(w, r)
+	sameOrigin(s.mux).ServeHTTP(w, r)
 }
 
 // ProbeAll reads every device in the project, in parallel.

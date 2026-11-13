@@ -38,6 +38,13 @@ tree state, the VLANs it carries and for wifi the signal and rates. A
 link where the two ends disagree on the VLANs is drawn dashed in the
 warning colour.
 
+## Console
+
+Select a device and press Console to get a terminal on it under the
+map. The server logs in over SSH on port 22 with the credentials the
+device was added with. The host key is stored the first time and has to
+be the same after that.
+
 ## VLAN between two ports
 
 Press New VLAN and click the two ends, then give a VLAN ID. An end is
@@ -64,7 +71,9 @@ Limits so far:
 - The tool does not remember which VLANs it made.
 
 The project file stores device passwords in clear text, mode 0600. The
-UI has no login, so keep it on localhost.
+UI has no login, so keep it on localhost. Anyone who can open the UI can
+configure the devices and get a shell on them. Requests from other web
+sites are refused.
 
 ## Layout
 
@@ -74,5 +83,5 @@ UI has no login, so keep it on localhost.
     internal/project    inventory and map layout, saved as JSON
     internal/vlan       path between two ports and the config along it
     internal/sim        fake devices for tests and -sim
-    internal/server     HTTP API for the UI
+    internal/server     HTTP API for the UI, and the SSH console
     web                 frontend (TypeScript, Cytoscape.js)

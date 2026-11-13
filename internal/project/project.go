@@ -18,6 +18,9 @@ type Device struct {
 	// 0600.
 	Password  string `json:"password"`
 	VerifyTLS bool   `json:"verifyTls,omitempty"`
+	// SSHHostKey is the device's SSH host key as first seen by the
+	// console, in authorized_keys format.
+	SSHHostKey string `json:"sshHostKey,omitempty"`
 }
 
 type Pos struct {
@@ -102,6 +105,19 @@ func (p *Project) Add(d Device) (Device, error) {
 	p.data.NextID++
 	p.data.Devices = append(p.data.Devices, d)
 	return d, p.save()
+}
+
+// SetSSHHostKey records the SSH host key of a device.
+func (p *Project) SetSSHHostKey(id, key string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range p.data.Devices {
+		if p.data.Devices[i].ID == id {
+			p.data.Devices[i].SSHHostKey = key
+			return p.save()
+		}
+	}
+	return fmt.Errorf("no device %s", id)
 }
 
 func (p *Project) Remove(id string) error {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -38,6 +39,7 @@ type Device struct {
 	wifi  map[string]*radio // wifi ports by name
 	peers map[string]peer
 	srv   *httptest.Server
+	ssh   net.Listener
 
 	mu      sync.Mutex
 	ifcfg   map[string]obj // running interface config by name
@@ -182,6 +184,9 @@ func (d *Device) wlanMAC() string { return d.portMAC(200) }
 func (n *Network) Start() {
 	for _, d := range n.Devices {
 		d.srv = httptest.NewTLSServer(d)
+		if err := d.startSSH(); err != nil {
+			panic(err)
+		}
 	}
 }
 
@@ -189,6 +194,9 @@ func (n *Network) Close() {
 	for _, d := range n.Devices {
 		if d.srv != nil {
 			d.srv.Close()
+		}
+		if d.ssh != nil {
+			d.ssh.Close()
 		}
 	}
 }

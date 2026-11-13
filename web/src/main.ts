@@ -1,4 +1,7 @@
 import cytoscape from "cytoscape";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
 import * as api from "./api";
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -572,6 +575,50 @@ function renderNets(panel: HTMLElement) {
   panel.append(table);
 }
 
+// closeConsole ends the open console, if there is one.
+let closeConsole: (() => void) | null = null;
+
+// openConsole shows a terminal under the map. The server holds the SSH
+// session and uses the credentials the device was added with.
+function openConsole(node: api.Node) {
+  closeConsole?.();
+  $("#console").hidden = false;
+  $("#console-title").textContent = `Console on ${node.label}`;
+  cy.resize();
+
+  const term = new Terminal({ cursorBlink: true, fontSize: 13 });
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  term.open($("#term"));
+  fit.fit();
+
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${scheme}://${location.host}/api/console/${encodeURIComponent(node.id)}?cols=${term.cols}&rows=${term.rows}`);
+  ws.binaryType = "arraybuffer";
+  const enc = new TextEncoder();
+  ws.onmessage = (e) => term.write(typeof e.data === "string" ? e.data : new Uint8Array(e.data));
+  ws.onerror = () => term.write("\r\nCould not reach the Koll server.\r\n");
+  term.onData((d) => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(enc.encode(d));
+  });
+  term.onResize(({ cols, rows }) => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ cols, rows }));
+  });
+  const refit = () => fit.fit();
+  addEventListener("resize", refit);
+  term.focus();
+
+  closeConsole = () => {
+    removeEventListener("resize", refit);
+    ws.close();
+    term.dispose();
+    $("#console").hidden = true;
+    closeConsole = null;
+    cy.resize();
+  };
+}
+$("#console-close").addEventListener("click", () => closeConsole?.());
+
 function renderPanel() {
   const panel = $("#panel");
   panel.replaceChildren();
@@ -647,6 +694,10 @@ function renderPanel() {
     }
     panel.append(table);
   }
+
+  const con = el("button", "Console");
+  con.onclick = () => openConsole(node);
+  panel.append(con, " ");
 
   const rm = el("button", "Remove from project");
   rm.onclick = () => run(() => api.removeDevice(node.id));

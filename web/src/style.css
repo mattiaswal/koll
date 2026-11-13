@@ -46,7 +46,16 @@ button:disabled { opacity: .5; cursor: default; }
 #status.error { color: var(--bad); }
 
 main { flex: 1; display: flex; min-height: 0; }
-#map { flex: 1; min-width: 0; }
+#left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#map { flex: 1; min-height: 0; }
+#console { height: 42%; min-height: 160px; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+#console[hidden] { display: none; }
+#console-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 4px 8px 4px 16px; background: var(--surface); border-bottom: 1px solid var(--line);
+}
+#console-bar button { padding: 2px 9px; }
+#term { flex: 1; min-height: 0; padding: 6px 0 0 8px; background: #000; }
 #panel {
   width: 340px; max-width: 45vw; overflow: auto; padding: 14px 16px;
   background: var(--surface); border-left: 1px solid var(--line);

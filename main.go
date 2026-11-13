@@ -28,6 +28,7 @@ func main() {
 		log.Fatal(err)
 	}
 	var seed *project.Device
+	var sshAddr func(string) string
 	if *demo {
 		n := sim.Lab()
 		n.Start()
@@ -37,9 +38,13 @@ func main() {
 			log.Fatal(err)
 		}
 		seed = &d
+		sshAddr = n.SSHAddr
 	}
 
 	s := server.New(proj, web.FS())
+	if sshAddr != nil {
+		s.SSHAddr = sshAddr
+	}
 	go func() {
 		s.ProbeAll(context.Background())
 		if seed != nil {
