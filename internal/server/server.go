@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/mattiaswal/koll/internal/project"
 	"github.com/mattiaswal/koll/internal/restconf"
 	"github.com/mattiaswal/koll/internal/topology"
+	"github.com/mattiaswal/koll/internal/vlan"
 )
 
 type probe struct {
@@ -37,6 +39,8 @@ func New(proj *project.Project, ui fs.FS) *Server {
 	s.mux.HandleFunc("POST /api/devices", s.addDevice)
 	s.mux.HandleFunc("DELETE /api/devices/{id}", s.removeDevice)
 	s.mux.HandleFunc("PUT /api/layout", s.putLayout)
+	s.mux.HandleFunc("POST /api/vlan/plan", s.planVLAN)
+	s.mux.HandleFunc("POST /api/vlan/apply", s.applyVLAN)
 	s.mux.Handle("/", http.FileServerFS(ui))
 	return s
 }
@@ -161,6 +165,52 @@ func (s *Server) putLayout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) dial(node string) (*restconf.Client, error) {
+	d, ok := s.proj.Device(node)
+	if !ok {
+		return nil, fmt.Errorf("no device %s", node)
+	}
+	c := restconf.New(d.Address, d.Username, d.Password, d.VerifyTLS)
+	return c, nil
+}
+
+func (s *Server) planVLAN(w http.ResponseWriter, r *http.Request) {
+	var req vlan.Request
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	p, err := vlan.Make(r.Context(), s.topology().Graph, req, s.dial)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	reply(w, p)
+}
+
+// applyVLAN plans again from what the switches have now, so a preview
+// that has gone stale is never written.
+func (s *Server) applyVLAN(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		vlan.Request
+		Save bool `json:"save"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	p, err := vlan.Make(r.Context(), s.topology().Graph, req.Request, s.dial)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !p.OK {
+		fail(w, http.StatusConflict, "the plan has errors, nothing was applied")
+		return
+	}
+	reply(w, map[string]any{"plan": p, "results": vlan.Apply(r.Context(), p, s.dial, req.Save)})
 }
 
 func reply(w http.ResponseWriter, v any) {

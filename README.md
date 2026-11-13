@@ -3,8 +3,8 @@
 Web application for configuring a network of RESTCONF devices as one
 unit. Built for Infix, meant to work with any RESTCONF device.
 
-Status: device inventory and topology map. Configuration is not
-implemented yet.
+Status: device inventory, topology map, and VLANs between two edge
+ports on Infix switches.
 
 ## Build and run
 
@@ -17,6 +17,27 @@ Needs Go and Node.js.
 Add one device by address. Its LLDP neighbors show up dashed on the map
 and can be added with the same credentials from the side panel.
 
+## VLAN between two ports
+
+Press New VLAN, click the switch at one end and pick its port, do the
+same at the other end, and give a VLAN ID. Preview shows the path and
+what changes on each switch. The two picked ports become untagged access
+ports. Every link between them carries the VLAN tagged, also on the
+switches you never clicked. Apply writes it to running config, and to
+startup if you tick the box.
+
+Limits so far:
+
+- Only the Infix bridge model is written. Other devices are refused.
+- The path is the shortest one over LLDP links. In a ring, spanning tree
+  may forward another way, and then the VLAN has to be added on that
+  path too.
+- Apply stops at the first switch that fails. Switches written before it
+  keep the change.
+- Nothing is removed. A port that is an access port in another VLAN is
+  refused, not moved.
+- The tool does not remember which VLANs it made.
+
 The project file stores device passwords in clear text, mode 0600. The
 UI has no login, so keep it on localhost.
 
@@ -26,6 +47,7 @@ UI has no login, so keep it on localhost.
     internal/device     reads identity, YANG modules, interfaces, LLDP
     internal/topology   builds the graph from LLDP neighbors
     internal/project    inventory and map layout, saved as JSON
+    internal/vlan       path between two ports and the config along it
     internal/sim        fake devices for tests and -sim
     internal/server     HTTP API for the UI
     web                 frontend (TypeScript, Cytoscape.js)

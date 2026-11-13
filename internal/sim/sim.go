@@ -5,9 +5,12 @@ package sim
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
+	"sync"
 )
 
 const (
@@ -31,6 +34,10 @@ type Device struct {
 	index int
 	peers map[string]peer
 	srv   *httptest.Server
+
+	mu      sync.Mutex
+	ifcfg   map[string]obj // running interface config by name
+	startup []byte         // last datastore written to startup
 }
 
 type peer struct {
@@ -45,6 +52,10 @@ func (n *Network) Add(name string, ports int) *Device {
 	d := &Device{Name: name, index: len(n.Devices) + 1, peers: map[string]peer{}}
 	for i := 1; i <= ports; i++ {
 		d.Ports = append(d.Ports, fmt.Sprintf("e%d", i))
+	}
+	d.ifcfg = map[string]obj{"lo": {"name": "lo", "type": "infix-if-type:loopback"}}
+	for _, p := range d.Ports {
+		d.ifcfg[p] = obj{"name": p, "type": "infix-if-type:ethernet"}
 	}
 	n.Devices = append(n.Devices, d)
 	return d
@@ -138,12 +149,21 @@ func (d *Device) oper(node string) (any, bool) {
 			if _, ok := d.peers[p]; ok {
 				st = "up"
 			}
-			ifs = append(ifs, obj{
+			o := obj{
 				"name":         p,
 				"type":         "infix-if-type:ethernet",
 				"oper-status":  st,
 				"phys-address": d.portMAC(i + 1),
-			})
+			}
+			if bp, ok := d.ifcfg[p]["infix-interfaces:bridge-port"]; ok {
+				o["infix-interfaces:bridge-port"] = bp
+			}
+			ifs = append(ifs, o)
+		}
+		for _, c := range d.config() {
+			if t, _ := c["type"].(string); strings.HasSuffix(t, ":bridge") {
+				ifs = append(ifs, obj{"name": c["name"], "type": t, "oper-status": "up"})
+			}
 		}
 		return obj{"interface": ifs}, true
 
@@ -192,6 +212,135 @@ func (d *Device) oper(node string) (any, bool) {
 	return nil, false
 }
 
+// config returns the running interface config, sorted by name.
+func (d *Device) config() []obj {
+	names := make([]string, 0, len(d.ifcfg))
+	for n := range d.ifcfg {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := make([]obj, 0, len(names))
+	for _, n := range names {
+		out = append(out, d.ifcfg[n])
+	}
+	return out
+}
+
+// Config returns a copy of the running config of one interface, for
+// tests to look at.
+func (d *Device) Config(name string) map[string]any {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	raw, _ := json.Marshal(d.ifcfg[name])
+	var out map[string]any
+	json.Unmarshal(raw, &out)
+	return out
+}
+
+// SetConfig merges cfg into the running config of one interface.
+func (d *Device) SetConfig(name string, cfg map[string]any) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ifcfg[name] == nil {
+		d.ifcfg[name] = obj{"name": name}
+	}
+	merge(d.ifcfg[name], cfg)
+}
+
+// Saved reports whether running has been copied to startup.
+func (d *Device) Saved() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.startup != nil
+}
+
+// merge does what a RESTCONF plain PATCH does: containers merge, lists
+// merge by key, leaf-lists get the new values added.
+func merge(dst, src obj) {
+	for k, v := range src {
+		switch v := v.(type) {
+		case obj:
+			sub, ok := dst[k].(obj)
+			if !ok {
+				sub = obj{}
+				dst[k] = sub
+			}
+			merge(sub, v)
+		case []any:
+			old, _ := dst[k].([]any)
+			for _, e := range v {
+				eo, isObj := e.(obj)
+				found := false
+				for _, o := range old {
+					if !isObj {
+						found = found || fmt.Sprint(o) == fmt.Sprint(e)
+					} else if oo, ok := o.(obj); ok && listKey(oo) == listKey(eo) {
+						merge(oo, eo)
+						found = true
+					}
+				}
+				if !found {
+					old = append(old, e)
+				}
+			}
+			dst[k] = old
+		default:
+			dst[k] = v
+		}
+	}
+}
+
+func listKey(o obj) string {
+	for _, k := range []string{"name", "vid"} {
+		if v, ok := o[k]; ok {
+			return fmt.Sprint(v)
+		}
+	}
+	return ""
+}
+
+// patchInterfaces merges a PATCH body into the running config. Like a
+// real server it refuses a bridge port whose bridge does not exist.
+func (d *Device) patchInterfaces(body []byte) error {
+	var doc struct {
+		Interfaces struct {
+			Interface []obj `json:"interface"`
+		} `json:"ietf-interfaces:interfaces"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return err
+	}
+	// Work on a copy, so a refused patch changes nothing.
+	raw, _ := json.Marshal(d.ifcfg)
+	next := map[string]obj{}
+	json.Unmarshal(raw, &next)
+	for _, in := range doc.Interfaces.Interface {
+		name, _ := in["name"].(string)
+		if name == "" {
+			return fmt.Errorf("interface without a name")
+		}
+		if next[name] == nil {
+			if in["type"] == nil {
+				return fmt.Errorf("new interface %s needs a type", name)
+			}
+			next[name] = obj{}
+		}
+		merge(next[name], in)
+	}
+	for name, c := range next {
+		bp, ok := c["infix-interfaces:bridge-port"].(obj)
+		if !ok {
+			continue
+		}
+		br, _ := bp["bridge"].(string)
+		if t, _ := next[br]["type"].(string); !strings.HasSuffix(t, ":bridge") {
+			return fmt.Errorf("%s: bridge %q does not exist", name, br)
+		}
+	}
+	d.ifcfg = next
+	return nil
+}
+
 func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/.well-known/host-meta" {
 		w.Header().Set("Content-Type", "application/xrd+xml")
@@ -202,7 +351,32 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, "access-denied", "bad credentials")
 		return
 	}
-	if r.Method != http.MethodGet {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	const ifPath = "/restconf/data/ietf-interfaces:interfaces"
+	running := func() obj { return obj{"ietf-interfaces:interfaces": obj{"interface": d.config()}} }
+	w.Header().Set("Content-Type", "application/yang-data+json")
+	switch {
+	case r.Method == http.MethodPatch && r.URL.Path == ifPath:
+		body, _ := io.ReadAll(r.Body)
+		if err := d.patchInterfaces(body); err != nil {
+			fail(w, http.StatusBadRequest, "invalid-value", err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case r.Method == http.MethodGet && r.URL.Path == ifPath && r.URL.Query().Get("content") == "config":
+		json.NewEncoder(w).Encode(running())
+		return
+	case r.Method == http.MethodGet && r.URL.Path == "/restconf/ds/ietf-datastores:running" && !d.NoNMDA:
+		json.NewEncoder(w).Encode(running())
+		return
+	case r.Method == http.MethodPut && r.URL.Path == "/restconf/ds/ietf-datastores:startup" && !d.NoNMDA:
+		d.startup, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case r.Method != http.MethodGet:
 		fail(w, http.StatusMethodNotAllowed, "operation-not-supported", "read only")
 		return
 	}

@@ -7,6 +7,21 @@ const css = (name: string) => getComputedStyle(document.documentElement).getProp
 let topo: api.Topology = { nodes: [], links: [], layout: {} };
 let selected: string | null = null;
 
+// vlan is the VLAN being set up, or null outside VLAN mode. The user
+// picks a port on each end switch. The switches between are worked out
+// by the server.
+interface VlanDraft {
+  a?: api.End;
+  b?: api.End;
+  vid: string;
+  save: boolean;
+  plan?: api.VlanPlan;
+  results?: api.Outcome[];
+  error?: string;
+  busy?: boolean;
+}
+let vlan: VlanDraft | null = null;
+
 const cy = cytoscape({
   container: $("#map"),
   minZoom: 0.3,
@@ -33,7 +48,8 @@ function applyStyle() {
     },
     { selector: "node.error", style: { "border-color": css("--bad") } },
     { selector: "node.unmanaged", style: { "border-color": css("--muted"), "border-style": "dashed" } },
-    { selector: "node:selected", style: { "border-color": css("--accent"), "border-width": 4 } },
+    { selector: "node.path", style: { "background-color": css("--accent"), "border-color": css("--accent") } },
+    { selector: "node:selected", style: { "border-color": css("--text"), "border-width": 4 } },
     {
       selector: "edge",
       style: {
@@ -51,6 +67,7 @@ function applyStyle() {
         "text-background-padding": "2px",
       },
     },
+    { selector: "edge.path", style: { width: 5, "line-color": css("--accent"), color: css("--text") } },
   ]);
 }
 applyStyle();
@@ -66,6 +83,7 @@ function render(t: api.Topology) {
   for (const [id, p] of Object.entries(t.layout)) if (!pos.has(id)) pos.set(id, p);
   for (const id of [...pos.keys()]) if (!t.nodes.some((n) => n.id === id)) pos.delete(id);
 
+  const first = cy.nodes().empty();
   const fresh = t.nodes.filter((n) => !pos.has(n.id));
   const auto = pos.size === 0;
   if (!auto) {
@@ -106,7 +124,7 @@ function render(t: api.Topology) {
     } as cytoscape.LayoutOptions).run();
     if (cy.zoom() > 1) cy.zoom({ level: 1, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
     persist(cy.nodes());
-  } else if (fresh.length > 0) {
+  } else if (fresh.length > 0 || first) {
     cy.fit(undefined, 60);
     if (cy.zoom() > 1) cy.zoom({ level: 1, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
     persist(cy.nodes().filter((n) => fresh.some((f) => f.id === n.id())));
@@ -114,7 +132,22 @@ function render(t: api.Topology) {
 
   if (selected && cy.getElementById(selected).nonempty()) cy.getElementById(selected).select();
   else selected = null;
+  markPath();
   renderPanel();
+}
+
+// markPath highlights the picked ends, and the whole path once there is
+// a plan.
+function markPath() {
+  cy.elements().removeClass("path");
+  if (!vlan) return;
+  for (const e of [vlan.a, vlan.b]) if (e) cy.getElementById(e.node).addClass("path");
+  if (!vlan.plan) return;
+  for (const d of vlan.plan.devices) cy.getElementById(d.node).addClass("path");
+  const same = (x: api.End, y: api.End) => x.node === y.node && (x.port ?? "") === (y.port ?? "");
+  topo.links.forEach((l, i) => {
+    if (vlan!.plan!.links.some((p) => same(p.a, l.a) && same(p.b, l.b))) cy.getElementById(`l${i}`).addClass("path");
+  });
 }
 
 // Only managed devices have stable IDs worth saving a position for.
@@ -160,9 +193,151 @@ function peers(id: string) {
   return out;
 }
 
+const endLabel = (e: api.End) => `${topo.nodes.find((n) => n.id === e.node)?.label ?? e.node} ${e.port}`;
+
+function vlanRequest(): api.VlanRequest | null {
+  const vid = Number(vlan?.vid);
+  if (!vlan?.a || !vlan.b || !Number.isInteger(vid) || vid < 1 || vid > 4094) return null;
+  return { a: vlan.a, b: vlan.b, vid };
+}
+
+// pick takes a port as the next end. A third pick keeps the second end
+// and replaces the first, so a wrong click is easy to fix.
+function pick(e: api.End) {
+  if (!vlan) return;
+  if (!vlan.a) vlan.a = e;
+  else if (!vlan.b) vlan.b = e;
+  else [vlan.a, vlan.b] = [vlan.b, e];
+  vlan.plan = vlan.results = vlan.error = undefined;
+  markPath();
+  renderPanel();
+}
+
+async function vlanCall(fn: (r: api.VlanRequest) => Promise<void>) {
+  const req = vlanRequest();
+  if (!vlan || !req) return;
+  vlan.busy = true;
+  vlan.error = undefined;
+  renderPanel();
+  try {
+    await fn(req);
+  } catch (e) {
+    if (vlan) vlan.error = e instanceof Error ? e.message : String(e);
+  }
+  if (vlan) vlan.busy = false;
+  markPath();
+  renderPanel();
+}
+
+const preview = () =>
+  vlanCall(async (req) => {
+    vlan!.plan = vlan!.results = undefined;
+    vlan!.plan = await api.planVlan(req);
+  });
+
+const apply = () =>
+  vlanCall(async (req) => {
+    const r = await api.applyVlan(req, vlan!.save);
+    vlan!.plan = r.plan;
+    vlan!.results = r.results;
+    // The port table shows bridge membership, so read the switches again.
+    render(await api.refresh());
+  });
+
+function renderVlan() {
+  const v = vlan!;
+  const box = el("div");
+  box.id = "vlanbox";
+  box.append(el("h2", "New VLAN"));
+  box.append(
+    facts([
+      ["End A", v.a ? endLabel(v.a) : "not picked"],
+      ["End B", v.b ? endLabel(v.b) : "not picked"],
+    ]),
+  );
+  if (!v.a || !v.b) box.append(el("p", "Click a switch on the map, then Pick on the port to use.", "hint"));
+
+  const row = el("div", undefined, "row");
+  const vid = el("input");
+  vid.type = "number";
+  vid.min = "1";
+  vid.max = "4094";
+  vid.placeholder = "VLAN ID";
+  vid.value = v.vid;
+  const previewBtn = el("button", "Preview");
+  const ready = () => vlanRequest() !== null && !v.busy;
+  previewBtn.disabled = !ready();
+  previewBtn.onclick = preview;
+  vid.oninput = () => {
+    v.vid = vid.value;
+    // A plan for another VLAN ID must not be applied.
+    if (v.plan) {
+      v.plan = v.results = undefined;
+      markPath();
+      renderPanel();
+      $<HTMLInputElement>("#vlanbox input[type=number]").focus();
+      return;
+    }
+    previewBtn.disabled = !ready();
+  };
+  vid.onkeydown = (e) => {
+    if (e.key === "Enter" && ready()) preview();
+  };
+  const close = el("button", "Close");
+  close.onclick = () => {
+    vlan = null;
+    markPath();
+    renderPanel();
+  };
+  row.append(vid, previewBtn, close);
+  box.append(row);
+
+  if (v.busy) box.append(el("p", "Working…", "hint"));
+  if (v.error) box.append(el("p", v.error, "error"));
+
+  if (v.plan) {
+    for (const d of v.plan.devices) {
+      const res = v.results?.find((r) => r.node === d.node);
+      box.append(el("h3", d.label + (res ? `: ${res.status}${res.saved ? ", saved" : ""}` : "")));
+      if (res?.error) box.append(el("p", res.error, "error"));
+      if (res?.saveError) box.append(el("p", `Not saved to startup: ${res.saveError}`, "error"));
+      if (d.error) box.append(el("p", d.error, "error"));
+      else if (d.changes.length === 0) box.append(el("p", "Nothing to change.", "hint"));
+      else {
+        const ul = el("ul");
+        for (const c of d.changes) ul.append(el("li", c));
+        box.append(ul);
+      }
+      for (const w of d.warnings ?? []) box.append(el("p", w, "warn"));
+    }
+    if (!v.results) {
+      if (!v.plan.ok) {
+        box.append(el("p", "Nothing can be applied until the errors above are gone.", "error"));
+      } else if (v.plan.devices.some((d) => d.changes.length > 0)) {
+        const n = v.plan.devices.length;
+        const row = el("div", undefined, "row");
+        const applyBtn = el("button", `Apply to ${n} ${n === 1 ? "switch" : "switches"}`);
+        applyBtn.disabled = !!v.busy;
+        applyBtn.onclick = apply;
+        const label = el("label");
+        const save = el("input");
+        save.type = "checkbox";
+        save.checked = v.save;
+        save.onchange = () => (v.save = save.checked);
+        label.append(save, " Save to startup");
+        row.append(applyBtn, label);
+        box.append(row);
+      }
+    }
+  }
+  return box;
+}
+
 function renderPanel() {
   const panel = $("#panel");
   panel.replaceChildren();
+  $("#vlan").hidden = vlan !== null;
+  if (vlan) panel.append(renderVlan());
   const node = topo.nodes.find((n) => n.id === selected);
   if (!node) return;
 
@@ -200,10 +375,24 @@ function renderPanel() {
     const table = el("table");
     const head = el("tr");
     head.append(el("th", "Port"), el("th", "Type"), el("th", "Link"), el("th", "Connected to"));
+    if (vlan) head.append(el("th"));
     table.append(head);
     for (const p of i.interfaces) {
       const tr = el("tr");
       tr.append(el("td", p.name), el("td", p.type), el("td", p.operStatus, p.operStatus === "up" ? "up" : "down"), el("td", peer.get(p.name) ?? ""));
+      if (vlan) {
+        const td = el("td");
+        // An end is a port with nothing known behind it. Uplinks,
+        // bridges and the loopback are never ends.
+        if (!peer.has(p.name) && p.type !== "loopback" && p.type !== "bridge") {
+          const picked = [vlan.a, vlan.b].some((e) => e?.node === node.id && e.port === p.name);
+          const btn = el("button", picked ? "Picked" : "Pick");
+          btn.disabled = picked;
+          btn.onclick = () => pick({ node: node.id, port: p.name });
+          td.append(btn);
+        }
+        tr.append(td);
+      }
       table.append(tr);
     }
     panel.append(table);
@@ -253,5 +442,9 @@ $<HTMLFormElement>("#add").addEventListener("submit", (e) => {
   ).then(() => (form.elements.namedItem("address") as HTMLInputElement).value = "");
 });
 $("#refresh").addEventListener("click", () => run(api.refresh));
+$("#vlan").addEventListener("click", () => {
+  vlan = { vid: "", save: false };
+  renderPanel();
+});
 
 run(api.getTopology);

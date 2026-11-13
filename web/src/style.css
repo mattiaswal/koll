@@ -8,6 +8,7 @@
   --accent: #1f6feb;
   --ok: #1a7f4b;
   --bad: #c62f2f;
+  --warn: #9a6700;
   font: 14px/1.4 system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -20,6 +21,7 @@
     --accent: #6ea8ff;
     --ok: #4cc38a;
     --bad: #f47067;
+    --warn: #d4a72c;
   }
 }
 * { box-sizing: border-box; }
@@ -58,6 +60,17 @@ dd { margin: 0; overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
 th, td { text-align: left; padding: 3px 6px 3px 0; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 500; }
+#vlanbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
+#vlanbox h2 { margin-bottom: 6px; }
+#vlanbox h3 { font-size: 14px; margin: 10px 0 2px; }
+#vlanbox ul { margin: 0 0 6px; padding-left: 18px; }
+#vlanbox p { margin: 4px 0; }
+#vlanbox input[type=number] { width: 90px; }
+#vlanbox input[type=checkbox] { width: auto; }
+#vlanbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+.hint { color: var(--muted); }
+.warn { color: var(--warn); overflow-wrap: anywhere; }
+td button { padding: 1px 7px; }
 .up { color: var(--ok); }
 .down { color: var(--muted); }
 

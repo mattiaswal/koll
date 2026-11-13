@@ -1,0 +1,219 @@
+package vlan
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/mattiaswal/koll/internal/restconf"
+)
+
+type infixVLAN struct {
+	VID      int      `json:"vid"`
+	Untagged []string `json:"untagged,omitempty"`
+	Tagged   []string `json:"tagged,omitempty"`
+}
+
+type infixIf struct {
+	Name   string `json:"name"`
+	Type   string `json:"type,omitempty"`
+	Bridge *struct {
+		VLANs *struct {
+			VLAN []infixVLAN `json:"vlan,omitempty"`
+		} `json:"vlans,omitempty"`
+	} `json:"infix-interfaces:bridge,omitempty"`
+	Port *struct {
+		Bridge string `json:"bridge,omitempty"`
+		PVID   int    `json:"pvid,omitempty"`
+	} `json:"infix-interfaces:bridge-port,omitempty"`
+	IPv4 *struct {
+		Address []json.RawMessage `json:"address,omitempty"`
+	} `json:"ietf-ip:ipv4,omitempty"`
+	IPv6 *struct {
+		Address []json.RawMessage `json:"address,omitempty"`
+	} `json:"ietf-ip:ipv6,omitempty"`
+}
+
+func (i *infixIf) bridge() string {
+	if i == nil || i.Port == nil {
+		return ""
+	}
+	return i.Port.Bridge
+}
+
+func (i *infixIf) hasIP() bool {
+	return i != nil && ((i.IPv4 != nil && len(i.IPv4.Address) > 0) || (i.IPv6 != nil && len(i.IPv6.Address) > 0))
+}
+
+func isBridge(typ string) bool {
+	return typ == "bridge" || strings.HasSuffix(typ, ":bridge")
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// planInfix reads the interface config of an Infix switch and fills in
+// dp with the merge that puts the hop's ports in the VLAN. Infix keeps
+// VLANs on a bridge interface, as lists of tagged and untagged ports,
+// and each port names its bridge.
+func planInfix(ctx context.Context, c *restconf.Client, dp *DevicePlan, vid int) error {
+	var cfg struct {
+		Interfaces struct {
+			Interface []*infixIf `json:"interface"`
+		} `json:"ietf-interfaces:interfaces"`
+	}
+	if err := c.GetConfig(ctx, "ietf-interfaces:interfaces", &cfg); err != nil && !restconf.IsNotFound(err) {
+		return fmt.Errorf("read config: %w", err)
+	}
+	ifs := map[string]*infixIf{}
+	var bridges []string
+	for _, i := range cfg.Interfaces.Interface {
+		ifs[i.Name] = i
+		if isBridge(i.Type) {
+			bridges = append(bridges, i.Name)
+		}
+	}
+	sort.Strings(bridges)
+
+	ports := append(append([]string{}, dp.Untagged...), dp.Tagged...)
+
+	// The bridge is the one the ports are in already. With no port in
+	// a bridge, the switch's first bridge is used, or br0 is created.
+	br := ""
+	for _, p := range ports {
+		b := ifs[p].bridge()
+		if b == "" {
+			continue
+		}
+		if br != "" && b != br {
+			return fmt.Errorf("the ports are in different bridges, %s and %s", br, b)
+		}
+		br = b
+	}
+	create := false
+	if br == "" {
+		if len(bridges) > 0 {
+			br = bridges[0]
+		} else {
+			br, create = "br0", true
+		}
+	}
+	dp.Bridge = br
+	if create {
+		dp.Changes = append(dp.Changes, "create bridge "+br)
+	}
+
+	var existing []infixVLAN
+	filtering := false
+	if b := ifs[br]; b != nil && b.Bridge != nil && b.Bridge.VLANs != nil {
+		filtering = true
+		existing = b.Bridge.VLANs.VLAN
+	}
+	var cur infixVLAN
+	for _, v := range existing {
+		if v.VID == vid {
+			cur = v
+		}
+	}
+
+	var patch []any
+	add := infixVLAN{VID: vid}
+	for _, p := range ports {
+		access := contains(dp.Untagged, p)
+		port := map[string]any{}
+
+		if ifs[p].bridge() == "" {
+			if ifs[p].hasIP() {
+				return fmt.Errorf("%s has an IP address and cannot be a bridge port", p)
+			}
+			port["bridge"] = br
+			dp.Changes = append(dp.Changes, fmt.Sprintf("add %s to %s", p, br))
+		}
+
+		if access {
+			if contains(cur.Tagged, p) {
+				return fmt.Errorf("%s is tagged in VLAN %d already and cannot also be untagged", p, vid)
+			}
+			for _, v := range existing {
+				if v.VID != vid && contains(v.Untagged, p) {
+					return fmt.Errorf("%s is an access port in VLAN %d already", p, v.VID)
+				}
+			}
+			if !contains(cur.Untagged, p) {
+				add.Untagged = append(add.Untagged, p)
+			}
+			if ifs[p] == nil || ifs[p].Port == nil || ifs[p].Port.PVID != vid {
+				port["pvid"] = vid
+			}
+			if !contains(cur.Untagged, p) || port["pvid"] != nil {
+				dp.Changes = append(dp.Changes, fmt.Sprintf("%s: access port in VLAN %d", p, vid))
+			}
+		} else {
+			if contains(cur.Untagged, p) {
+				return fmt.Errorf("%s is untagged in VLAN %d already and cannot also be tagged", p, vid)
+			}
+			if !contains(cur.Tagged, p) {
+				add.Tagged = append(add.Tagged, p)
+				dp.Changes = append(dp.Changes, fmt.Sprintf("%s: carries VLAN %d tagged", p, vid))
+			}
+		}
+
+		if len(port) > 0 {
+			entry := map[string]any{"name": p, "infix-interfaces:bridge-port": port}
+			if ifs[p] == nil {
+				entry["type"] = "infix-if-type:ethernet"
+			}
+			patch = append(patch, entry)
+		}
+	}
+
+	if len(add.Untagged)+len(add.Tagged) > 0 {
+		entry := map[string]any{
+			"name": br,
+			"infix-interfaces:bridge": map[string]any{
+				"vlans": map[string]any{"vlan": []infixVLAN{add}},
+			},
+		}
+		if create {
+			entry["type"] = "infix-if-type:bridge"
+		}
+		// The bridge goes first, so the ports refer to something that
+		// exists on a server that checks as it reads.
+		patch = append([]any{entry}, patch...)
+	}
+
+	if !filtering && !create && len(patch) > 0 {
+		var others []string
+		for _, i := range cfg.Interfaces.Interface {
+			if i.bridge() == br && !contains(ports, i.Name) {
+				others = append(others, i.Name)
+			}
+		}
+		if len(others) > 0 {
+			sort.Strings(others)
+			dp.Warnings = append(dp.Warnings, fmt.Sprintf(
+				"%s does not filter on VLAN today. This change turns it on, and its ports without a VLAN stop forwarding: %s. If you reach the switch through one of them you lose contact.",
+				br, strings.Join(others, ", ")))
+		}
+	}
+
+	if len(patch) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(map[string]any{
+		"ietf-interfaces:interfaces": map[string]any{"interface": patch},
+	})
+	if err != nil {
+		return err
+	}
+	dp.path, dp.patch = "/data/ietf-interfaces:interfaces", raw
+	return nil
+}

@@ -67,3 +67,40 @@ export const saveLayout = (pos: Record<string, Pos>) => call<void>("PUT", "/api/
 
 export const addDevice = (d: { address: string; username?: string; password?: string; like?: string }) =>
   call<Topology>("POST", "/api/devices", d);
+
+export interface VlanRequest {
+  a: End;
+  b: End;
+  vid: number;
+}
+
+export interface DevicePlan {
+  node: string;
+  label: string;
+  bridge?: string;
+  untagged: string[];
+  tagged: string[];
+  changes: string[];
+  warnings?: string[];
+  error?: string;
+}
+
+export interface VlanPlan {
+  vid: number;
+  links: Link[];
+  devices: DevicePlan[];
+  ok: boolean;
+}
+
+export interface Outcome {
+  node: string;
+  label: string;
+  status: "applied" | "unchanged" | "failed" | "skipped";
+  error?: string;
+  saved?: boolean;
+  saveError?: string;
+}
+
+export const planVlan = (r: VlanRequest) => call<VlanPlan>("POST", "/api/vlan/plan", r);
+export const applyVlan = (r: VlanRequest, save: boolean) =>
+  call<{ plan: VlanPlan; results: Outcome[] }>("POST", "/api/vlan/apply", { ...r, save });
