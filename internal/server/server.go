@@ -39,6 +39,7 @@ func New(proj *project.Project, ui fs.FS) *Server {
 	s.mux.HandleFunc("POST /api/devices", s.addDevice)
 	s.mux.HandleFunc("DELETE /api/devices/{id}", s.removeDevice)
 	s.mux.HandleFunc("PUT /api/layout", s.putLayout)
+	s.mux.HandleFunc("POST /api/vlan/route", s.routeVLAN)
 	s.mux.HandleFunc("POST /api/vlan/plan", s.planVLAN)
 	s.mux.HandleFunc("POST /api/vlan/apply", s.applyVLAN)
 	s.mux.Handle("/", http.FileServerFS(ui))
@@ -237,6 +238,22 @@ func (s *Server) dial(node string) (*restconf.Client, error) {
 	}
 	c := restconf.New(d.Address, d.Username, d.Password, d.VerifyTLS)
 	return c, nil
+}
+
+// routeVLAN answers which switches and links lie between two ends,
+// without reading any switch. The map shows it while the user picks.
+func (s *Server) routeVLAN(w http.ResponseWriter, r *http.Request) {
+	var req vlan.Request
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	hops, links, err := vlan.Route(s.topology().Graph, req)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	reply(w, map[string]any{"hops": hops, "links": links})
 }
 
 func (s *Server) planVLAN(w http.ResponseWriter, r *http.Request) {

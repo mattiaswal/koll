@@ -15,6 +15,7 @@ interface VlanDraft {
   b?: api.End;
   vid: string;
   save: boolean;
+  route?: api.VlanRoute;
   plan?: api.VlanPlan;
   results?: api.Outcome[];
   error?: string;
@@ -136,17 +137,18 @@ function render(t: api.Topology) {
   renderPanel();
 }
 
-// markPath highlights the picked ends, and the whole path once there is
-// a plan.
+// markPath highlights the picked ends, and the switches and links
+// between them once both ends are picked.
 function markPath() {
   cy.elements().removeClass("path");
   if (!vlan) return;
   for (const e of [vlan.a, vlan.b]) if (e) cy.getElementById(e.node).addClass("path");
-  if (!vlan.plan) return;
-  for (const d of vlan.plan.devices) cy.getElementById(d.node).addClass("path");
+  const nodes = vlan.plan?.devices ?? vlan.route?.hops ?? [];
+  const links = vlan.plan?.links ?? vlan.route?.links ?? [];
+  for (const d of nodes) cy.getElementById(d.node).addClass("path");
   const same = (x: api.End, y: api.End) => x.node === y.node && (x.port ?? "") === (y.port ?? "");
   topo.links.forEach((l, i) => {
-    if (vlan!.plan!.links.some((p) => same(p.a, l.a) && same(p.b, l.b))) cy.getElementById(`l${i}`).addClass("path");
+    if (links.some((p) => same(p.a, l.a) && same(p.b, l.b))) cy.getElementById(`l${i}`).addClass("path");
   });
 }
 
@@ -208,9 +210,28 @@ function pick(e: api.End) {
   if (!vlan.a) vlan.a = e;
   else if (!vlan.b) vlan.b = e;
   else [vlan.a, vlan.b] = [vlan.b, e];
-  vlan.plan = vlan.results = vlan.error = undefined;
+  vlan.route = vlan.plan = vlan.results = vlan.error = undefined;
   markPath();
   renderPanel();
+  if (vlan.a && vlan.b) showRoute(vlan, vlan.a, vlan.b);
+}
+
+// showRoute marks the way between the ends right after the second pick,
+// before there is a VLAN ID.
+async function showRoute(v: VlanDraft, a: api.End, b: api.End) {
+  let route: api.VlanRoute | undefined, error: string | undefined;
+  try {
+    route = await api.routeVlan(a, b);
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e);
+  }
+  // The user may have picked again or closed the box while waiting.
+  if (vlan !== v || v.a !== a || v.b !== b) return;
+  v.route = route;
+  v.error = error;
+  markPath();
+  renderPanel();
+  if (route) $<HTMLInputElement>("#vlanbox input[type=number]").focus();
 }
 
 async function vlanCall(fn: (r: api.VlanRequest) => Promise<void>) {
@@ -256,6 +277,12 @@ function renderVlan() {
     ]),
   );
   if (!v.a || !v.b) box.append(el("p", "Click a switch on the map, then Pick on the port to use.", "hint"));
+  else if (v.route && !v.plan) {
+    const between = v.route.hops.slice(1, -1).map((h) => topo.nodes.find((n) => n.id === h.node)?.label ?? h.node);
+    box.append(
+      el("p", between.length ? `Goes through ${between.join(", ")}. Give a VLAN ID to see the changes.` : "Give a VLAN ID to see the changes.", "hint"),
+    );
+  }
 
   const row = el("div", undefined, "row");
   const vid = el("input");

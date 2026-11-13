@@ -101,6 +101,12 @@ export interface Outcome {
   saveError?: string;
 }
 
+export interface VlanRoute {
+  hops: { node: string; untagged: string[]; tagged: string[] }[];
+  links: Link[];
+}
+
+export const routeVlan = (a: End, b: End) => call<VlanRoute>("POST", "/api/vlan/route", { a, b });
 export const planVlan = (r: VlanRequest) => call<VlanPlan>("POST", "/api/vlan/plan", r);
 export const applyVlan = (r: VlanRequest, save: boolean) =>
   call<{ plan: VlanPlan; results: Outcome[] }>("POST", "/api/vlan/apply", { ...r, save });

@@ -66,9 +66,6 @@ type Dial func(node string) (*restconf.Client, error)
 // both switches are managed, and says which ports each switch needs in
 // the VLAN.
 func Route(g *topology.Graph, req Request) ([]Hop, []topology.Link, error) {
-	if req.VID < 1 || req.VID > 4094 {
-		return nil, nil, fmt.Errorf("VLAN ID must be 1 to 4094")
-	}
 	nodes := map[string]*topology.Node{}
 	for i := range g.Nodes {
 		nodes[g.Nodes[i].ID] = &g.Nodes[i]
@@ -177,6 +174,9 @@ func hasPort(info *device.Info, name string) bool {
 // Make routes the request and reads each switch on the path to work out
 // what has to change. Nothing is written.
 func Make(ctx context.Context, g *topology.Graph, req Request, dial Dial) (*Plan, error) {
+	if req.VID < 1 || req.VID > 4094 {
+		return nil, fmt.Errorf("VLAN ID must be 1 to 4094")
+	}
 	hops, links, err := Route(g, req)
 	if err != nil {
 		return nil, err
