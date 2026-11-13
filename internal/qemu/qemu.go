@@ -1,0 +1,485 @@
+// Package qemu runs a small network of real Infix virtual machines, to
+// try the tool against the real thing without hardware.
+//
+// Each VM boots the kernel and root filesystem of an Infix x86_64 image
+// directly, the way Infix's own test setup does. Ports between VMs are
+// QEMU UDP sockets, which need no privileges. One extra port per VM,
+// named mgmt, sits on a host bridge so the tool can reach the VM.
+package qemu
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	User = "admin"
+	Pass = "admin" // what a factory fresh Infix has under QEMU
+)
+
+type Config struct {
+	// Image is the directory of an unpacked Infix x86_64 release, with
+	// bzImage and rootfs.squashfs in it.
+	Image string
+	// Bridge is the host bridge for the management ports. QEMU's
+	// bridge helper has to allow it, see /etc/qemu/bridge.conf.
+	Bridge string
+	// FirstHost is the last octet of the first VM's address in the
+	// bridge's network. The VMs count up from there.
+	FirstHost int
+	// BasePort is the first of the UDP ports used for the links.
+	BasePort int
+	// Memory per VM, as QEMU takes it.
+	Memory string
+}
+
+func (c *Config) defaults() {
+	if c.Bridge == "" {
+		c.Bridge = "virbr0"
+	}
+	if c.FirstHost == 0 {
+		c.FirstHost = 201
+	}
+	if c.BasePort == 0 {
+		c.BasePort = 21000
+	}
+	if c.Memory == "" {
+		c.Memory = "448M"
+	}
+}
+
+// link joins port ap of switch a to port bp of switch b.
+type link struct {
+	a, ap, b, bp string
+}
+
+// The network: a ring of four with access switches chained off it, so a
+// VLAN between two access switches has several switches to cross.
+//
+//	core1 ---- core2
+//	  |          |
+//	dist1 ---- dist2
+//	  |          |
+//	access1    access2
+//	  |          |
+//	access3    access4
+//	  |
+//	access5
+var (
+	names = []string{"core1", "core2", "dist1", "dist2", "access1", "access2", "access3", "access4", "access5"}
+	links = []link{
+		{"core1", "e1", "core2", "e1"},
+		{"core2", "e2", "dist2", "e1"},
+		{"dist2", "e2", "dist1", "e2"},
+		{"dist1", "e1", "core1", "e2"},
+		{"dist1", "e3", "access1", "e1"},
+		{"dist2", "e3", "access2", "e1"},
+		{"access1", "e2", "access3", "e1"},
+		{"access3", "e2", "access5", "e1"},
+		{"access2", "e2", "access4", "e1"},
+	}
+)
+
+const ports = 8 // e1..e8 on every switch
+
+type VM struct {
+	Name    string
+	Address string // IPv4 address of the mgmt port
+
+	index int
+	cmd   *exec.Cmd
+	done  chan struct{}
+}
+
+type Lab struct {
+	VMs []*VM
+	dir string
+}
+
+// Start boots all VMs and returns when every one of them answers
+// RESTCONF on its management address. Close must be called to stop
+// them.
+func Start(ctx context.Context, cfg Config) (*Lab, error) {
+	cfg.defaults()
+	kernel, rootfs := filepath.Join(cfg.Image, "bzImage"), filepath.Join(cfg.Image, "rootfs.squashfs")
+	st, err := os.Stat(rootfs)
+	if err != nil {
+		return nil, fmt.Errorf("no Infix image in %s: %w", cfg.Image, err)
+	}
+	if _, err := os.Stat(kernel); err != nil {
+		return nil, fmt.Errorf("no Infix image in %s: %w", cfg.Image, err)
+	}
+	ramdisk := (st.Size() + 1023) / 1024
+
+	prefix, bits, err := bridgeNet(cfg.Bridge)
+	if err != nil {
+		return nil, err
+	}
+	mkfs, err := findTool("mkfs.ext4")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := exec.LookPath("qemu-system-x86_64"); err != nil {
+		return nil, err
+	}
+
+	dir, err := os.MkdirTemp("", "koll-qemu-")
+	if err != nil {
+		return nil, err
+	}
+	lab := &Lab{dir: dir}
+
+	// Each link gets two UDP ports, one per end.
+	type end struct{ local, peer int }
+	wired := map[string]end{}
+	for i, l := range links {
+		p := cfg.BasePort + 2*i
+		wired[l.a+"/"+l.ap] = end{p, p + 1}
+		wired[l.b+"/"+l.bp] = end{p + 1, p}
+	}
+
+	for i, name := range names {
+		vm := &VM{Name: name, index: i + 1, done: make(chan struct{})}
+		vm.Address = fmt.Sprintf("%s%d", prefix, cfg.FirstHost+i)
+		lab.VMs = append(lab.VMs, vm)
+
+		// A disk labelled cfg is where Infix keeps its configuration.
+		disk := filepath.Join(dir, name+".cfg")
+		if err := os.WriteFile(disk, nil, 0o600); err == nil {
+			err = os.Truncate(disk, 16<<20)
+		}
+		if err != nil {
+			lab.Close()
+			return nil, err
+		}
+		if out, err := exec.Command(mkfs, "-q", "-F", "-L", "cfg", disk).CombinedOutput(); err != nil {
+			lab.Close()
+			return nil, fmt.Errorf("mkfs.ext4: %v: %s", err, out)
+		}
+
+		// The mactab names the interfaces in the guest by MAC address.
+		var mactab bytes.Buffer
+		mac := func(port int) string { return fmt.Sprintf("02:c0:f1:%02x:00:%02x", vm.index, port) }
+		fmt.Fprintf(&mactab, "mgmt\t%s\n", mac(0x80))
+		args := []string{
+			"-M", "pc,accel=kvm:tcg", "-cpu", "max", "-nodefaults", "-m", cfg.Memory,
+			"-kernel", kernel, "-initrd", rootfs,
+			"-append", fmt.Sprintf("console=ttyS0,115200 root=/dev/ram0 ramdisk_size=%d quiet", ramdisk),
+			"-display", "none",
+			"-serial", "unix:" + filepath.Join(dir, name+".console") + ",server=on,wait=off",
+			"-monitor", "unix:" + filepath.Join(dir, name+".monitor") + ",server=on,wait=off",
+			"-drive", "file=" + disk + ",if=virtio,format=raw",
+			"-fw_cfg", "name=opt/mactab,file=" + filepath.Join(dir, name+".mactab"),
+			"-fw_cfg", "name=opt/hostname,string=" + name,
+			"-device", "i6300esb", "-rtc", "base=utc,clock=host",
+			"-netdev", "bridge,id=mgmt,br=" + cfg.Bridge,
+			"-device", "virtio-net-pci,id=mgmt,netdev=mgmt,mac=" + mac(0x80),
+		}
+		for p := 1; p <= ports; p++ {
+			port := fmt.Sprintf("e%d", p)
+			fmt.Fprintf(&mactab, "%s\t%s\n", port, mac(p))
+			nic := fmt.Sprintf("virtio-net-pci,id=%s,mac=%s", port, mac(p))
+			if e, ok := wired[name+"/"+port]; ok {
+				args = append(args, "-netdev", fmt.Sprintf("socket,id=n%s,udp=127.0.0.1:%d,localaddr=127.0.0.1:%d", port, e.peer, e.local))
+				nic += ",netdev=n" + port
+			}
+			args = append(args, "-device", nic)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name+".mactab"), mactab.Bytes(), 0o600); err != nil {
+			lab.Close()
+			return nil, err
+		}
+
+		logf, err := os.Create(filepath.Join(dir, name+".log"))
+		if err != nil {
+			lab.Close()
+			return nil, err
+		}
+		vm.cmd = exec.Command("qemu-system-x86_64", args...)
+		vm.cmd.Stdout, vm.cmd.Stderr = logf, logf
+		// The VMs must not outlive the tool, however it ends.
+		vm.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+		err = vm.cmd.Start()
+		logf.Close()
+		if err != nil {
+			lab.Close()
+			return nil, err
+		}
+		go func() {
+			vm.cmd.Wait()
+			close(vm.done)
+		}()
+	}
+
+	// Bring every VM to the point where the tool can reach it. They
+	// boot in parallel, so this takes about as long as one boot.
+	errs := make([]error, len(lab.VMs))
+	var wg sync.WaitGroup
+	for i, vm := range lab.VMs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := lab.provision(ctx, vm, bits); err != nil {
+				errs[i] = fmt.Errorf("%s: %w (see %s)", vm.Name, err, filepath.Join(dir, vm.Name+".log"))
+				return
+			}
+			log.Printf("qemu: %s is up at %s", vm.Name, vm.Address)
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			// The directory is kept, for the logs.
+			lab.stop()
+			return nil, err
+		}
+	}
+	return lab, nil
+}
+
+// Close stops the VMs and removes their files.
+func (l *Lab) Close() {
+	l.stop()
+	os.RemoveAll(l.dir)
+}
+
+func (l *Lab) stop() {
+	for _, vm := range l.VMs {
+		if vm.cmd != nil && vm.cmd.Process != nil {
+			vm.cmd.Process.Kill()
+		}
+	}
+	for _, vm := range l.VMs {
+		if vm.cmd != nil && vm.cmd.Process != nil {
+			<-vm.done
+		}
+	}
+}
+
+// provision gives the VM its management address and waits for it to
+// answer on it. A factory fresh Infix has no IPv4 address anywhere, so
+// the first contact has to go through the serial console. From there
+// the address is set through the VM's own RESTCONF, like any other
+// configuration.
+func (l *Lab) provision(ctx context.Context, vm *VM, bits int) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+
+	// Ports with nothing plugged in should have no link.
+	if err := l.unplug(vm); err != nil {
+		return fmt.Errorf("monitor: %w", err)
+	}
+
+	con, err := l.dial(ctx, vm, "console")
+	if err != nil {
+		return fmt.Errorf("console: %w", err)
+	}
+	defer con.Close()
+	c := &console{conn: con, rd: bufio.NewReader(con)}
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-vm.done:
+		}
+		con.Close()
+	}()
+
+	if err := c.expect("login:", "\r", 4*time.Minute); err != nil {
+		return fmt.Errorf("waiting for the login prompt: %w", err)
+	}
+	c.send(User + "\r")
+	if err := c.expect("assword:", "", 30*time.Second); err != nil {
+		return fmt.Errorf("login: %w", err)
+	}
+	c.send(Pass + "\r")
+	if err := c.expect("$ ", "", 30*time.Second); err != nil {
+		return fmt.Errorf("login: %w", err)
+	}
+
+	body := fmt.Sprintf(`{"ietf-interfaces:interfaces":{"interface":[{"name":"mgmt","ietf-ip:ipv4":{"address":[{"ip":"%s","prefix-length":%d}]}}]}}`, vm.Address, bits)
+	set := fmt.Sprintf(`curl -sk -o /dev/null -w 'status=%%{http_code}=' -u %s:%s -X PATCH -H 'Content-Type: application/yang-data+json' -d '%s' https://127.0.0.1/restconf/data/ietf-interfaces:interfaces`, User, Pass, body)
+	// RESTCONF comes up a little after the login prompt.
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		c.send(set + "\r")
+		err := c.expect("status=204=", "", 30*time.Second)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return fmt.Errorf("setting the management address: %w", err)
+		}
+		time.Sleep(3 * time.Second)
+	}
+	c.send("exit\r")
+
+	hc := &http.Client{
+		Timeout:   3 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+	}
+	for {
+		req, _ := http.NewRequestWithContext(ctx, "GET", "https://"+vm.Address+"/restconf/data/ietf-system:system/hostname", nil)
+		req.SetBasicAuth(User, Pass)
+		if resp, err := hc.Do(req); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("no answer on %s", vm.Address)
+		case <-vm.done:
+			return fmt.Errorf("QEMU exited")
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// dial connects to one of the VM's unix sockets, which QEMU creates a
+// moment after it starts.
+func (l *Lab) dial(ctx context.Context, vm *VM, what string) (net.Conn, error) {
+	path := filepath.Join(l.dir, vm.Name+"."+what)
+	for {
+		conn, err := net.Dial("unix", path)
+		if err == nil {
+			return conn, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-vm.done:
+			return nil, fmt.Errorf("QEMU exited")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// unplug takes the link down on the ports that are not wired to
+// anything, through the QEMU monitor.
+func (l *Lab) unplug(vm *VM) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	mon, err := l.dial(ctx, vm, "monitor")
+	if err != nil {
+		return err
+	}
+	defer mon.Close()
+	used := map[string]bool{}
+	for _, ln := range links {
+		if ln.a == vm.Name {
+			used[ln.ap] = true
+		}
+		if ln.b == vm.Name {
+			used[ln.bp] = true
+		}
+	}
+	c := &console{conn: mon, rd: bufio.NewReader(mon)}
+	if err := c.expect("(qemu) ", "", 10*time.Second); err != nil {
+		return err
+	}
+	for p := 1; p <= ports; p++ {
+		port := fmt.Sprintf("e%d", p)
+		if used[port] {
+			continue
+		}
+		c.send("set_link " + port + " off\n")
+		if err := c.expect("(qemu) ", "", 10*time.Second); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// console reads and writes a text session.
+type console struct {
+	conn net.Conn
+	rd   *bufio.Reader
+	seen []byte
+}
+
+func (c *console) send(s string) {
+	c.conn.Write([]byte(s))
+}
+
+// expect reads until want shows up in the output. With poke set, it is
+// sent every few seconds, to wake a console that waits for a key.
+func (c *console) expect(want, poke string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	buf := make([]byte, 4096)
+	for {
+		if i := bytes.Index(c.seen, []byte(want)); i >= 0 {
+			c.seen = c.seen[i+len(want):]
+			return nil
+		}
+		if time.Now().After(deadline) {
+			tail := c.seen
+			if len(tail) > 200 {
+				tail = tail[len(tail)-200:]
+			}
+			return fmt.Errorf("timeout, last output %q", tail)
+		}
+		c.conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		n, err := c.rd.Read(buf)
+		c.seen = append(c.seen, buf[:n]...)
+		if err != nil {
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				if poke != "" {
+					c.send(poke)
+				}
+				continue
+			}
+			return err
+		}
+	}
+}
+
+// bridgeNet returns the first three octets of the bridge's IPv4 network
+// with a trailing dot, and its prefix length. Only a /24 is handled.
+func bridgeNet(name string) (string, int, error) {
+	ifc, err := net.InterfaceByName(name)
+	if err != nil {
+		return "", 0, fmt.Errorf("bridge %s: %w", name, err)
+	}
+	addrs, _ := ifc.Addrs()
+	for _, a := range addrs {
+		ipn, ok := a.(*net.IPNet)
+		if !ok || ipn.IP.To4() == nil {
+			continue
+		}
+		if ones, _ := ipn.Mask.Size(); ones != 24 {
+			continue
+		}
+		ip := ipn.IP.To4()
+		return fmt.Sprintf("%d.%d.%d.", ip[0], ip[1], ip[2]), 24, nil
+	}
+	return "", 0, fmt.Errorf("bridge %s has no IPv4 /24 address to put the VMs next to", name)
+}
+
+// findTool looks for a program in PATH and in the sbin directories,
+// which are often not in a user's PATH.
+func findTool(name string) (string, error) {
+	if p, err := exec.LookPath(name); err == nil {
+		return p, nil
+	}
+	for _, dir := range []string{"/usr/sbin", "/sbin"} {
+		p := filepath.Join(dir, name)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("%s not found, it is needed to make the VM disks", strings.TrimSpace(name))
+}

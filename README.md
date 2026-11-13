@@ -12,12 +12,42 @@ Needs Go and Node.js.
 
     make
     ./koll            # serves http://127.0.0.1:8080, project in network.json
-    ./koll -sim       # ten simulated switches with hosts, nothing saved
+    make sim                # nine real Infix switches in QEMU, nothing saved
+    make fakesim            # ten fake switches with hosts, nothing saved
 
 Add one device by address. Its credentials are tried on every LLDP
 neighbor it reports, and on theirs, so one device usually brings in the
 whole network. A neighbor that does not accept them shows up dashed on
 the map and can be added with its own credentials.
+
+## Trying it without hardware
+
+`make sim` boots nine Infix virtual machines in QEMU, wired as a ring of
+four with access switches chained off it, and opens the tool on them.
+They come up in well under a minute with KVM. Stop with Ctrl-C, which
+also stops the machines. Nothing is saved between runs.
+
+It needs:
+
+- `qemu-system-x86_64`, KVM, and `mkfs.ext4`.
+- An unpacked Infix x86_64 release with `bzImage` and
+  `rootfs.squashfs`. `INFIX_IMAGE` says where, the default is
+  `~/src/github.com/kernelkit/infix/infix-x86_64`.
+- A host bridge with an IPv4 /24 address that QEMU's bridge helper may
+  use, see `/etc/qemu/bridge.conf`. The default is libvirt's `virbr0`,
+  set `QEMU_BRIDGE` for another. Each machine gets a management port
+  on it with an address from .201 and up.
+- About 450 MB of memory per machine.
+
+The ports between the machines are QEMU UDP sockets on 127.0.0.1 from
+port 21000, so nothing needs root. A factory fresh Infix has no IPv4
+address, so each machine gets its management address set through its
+serial console at boot. Only one such network can run at a time.
+
+`make fakesim` runs against fake devices built into the tool instead.
+It starts at once and needs nothing installed, and it has hosts and a
+wifi link, which the QEMU network does not. The fakes only know what
+the tool asks for, so what works there may still fail on real Infix.
 
 ## IP networks
 
@@ -83,5 +113,6 @@ sites are refused.
     internal/project    inventory and map layout, saved as JSON
     internal/vlan       path between two ports and the config along it
     internal/sim        fake devices for tests and -sim
+    internal/qemu       real Infix virtual machines for -qemu
     internal/server     HTTP API for the UI, and the SSH console
     web                 frontend (TypeScript, Cytoscape.js)
