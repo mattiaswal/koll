@@ -8,9 +8,11 @@ let topo: api.Topology = { nodes: [], links: [], nets: [], layout: {} };
 let selectedNet: string | null = null;
 
 // netLabel is the lines under a device name on the map: its IPv4
-// networks, cut short when there are many.
+// addresses with prefix length, cut short when there are many.
 function netLabel(id: string) {
-  const mine = topo.nets.filter((n) => !n.prefix.includes(":") && n.members.some((m) => m.node === id)).map((n) => n.prefix);
+  const mine = topo.nets
+    .filter((n) => !n.prefix.includes(":"))
+    .flatMap((n) => n.members.filter((m) => m.node === id).map((m) => `${m.address}/${n.prefix.split("/")[1]}`));
   return mine.length > 3 ? [...mine.slice(0, 2), `+${mine.length - 2} more`] : mine;
 }
 
@@ -133,6 +135,8 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyStyle
 // Only a map with no positions at all is laid out automatically.
 function render(t: api.Topology) {
   topo = t;
+  // The map may have been sized before the stylesheet was applied.
+  cy.resize();
   const pos = new Map<string, api.Pos>();
   cy.nodes().forEach((n) => void pos.set(n.id(), { ...n.position() }));
   for (const [id, p] of Object.entries(t.layout)) if (!pos.has(id)) pos.set(id, p);
@@ -191,6 +195,7 @@ function render(t: api.Topology) {
       nodeOverlap: 40,
       nodeDimensionsIncludeLabels: true,
     } as cytoscape.LayoutOptions).run();
+    cy.fit(undefined, 60);
     if (cy.zoom() > 1) cy.zoom({ level: 1, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
     persist(cy.nodes());
   } else if (fresh.length > 0 || first) {
