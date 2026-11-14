@@ -41,8 +41,8 @@ type Link struct {
 	// VLANs is every VLAN that either end has on its port. It is only
 	// filled in for ends that are managed.
 	VLANs []LinkVLAN `json:"vlans,omitempty"`
-	// Mismatch is set when both ends are known and they do not agree
-	// on the VLANs, so some traffic is dropped on the way.
+	// Mismatch is set when both ends are known and some VLAN does not
+	// get across, see LinkVLAN.
 	Mismatch bool `json:"mismatch,omitempty"`
 	// Wifi is set on a radio link.
 	Wifi *Wifi `json:"wifi,omitempty"`
@@ -64,6 +64,14 @@ type LinkVLAN struct {
 	VID int    `json:"vid"`
 	A   string `json:"a,omitempty"`
 	B   string `json:"b,omitempty"`
+	// Mismatch is set when the VLAN does not get across the link.
+	// The ends agreeing is fine. So is an untagged port facing a
+	// port with no VLANs at all: the frames are untagged on the wire
+	// and a plain port takes them as they are. Anything else loses
+	// traffic, such as a tagged VLAN the other end does not have, or
+	// untagged facing a port that puts untagged frames in another
+	// VLAN or in none.
+	Mismatch bool `json:"mismatch,omitempty"`
 }
 
 type Graph struct {
@@ -383,10 +391,13 @@ func annotate(l *Link, info map[string]*device.Info) {
 	sort.Ints(vids)
 	for _, vid := range vids {
 		v := *modes[vid]
-		l.VLANs = append(l.VLANs, v)
 		if a != nil && b != nil && v.A != v.B {
-			l.Mismatch = true
+			plainB := v.A == "untagged" && len(b.VLANs) == 0
+			plainA := v.B == "untagged" && len(a.VLANs) == 0
+			v.Mismatch = !plainA && !plainB
 		}
+		l.Mismatch = l.Mismatch || v.Mismatch
+		l.VLANs = append(l.VLANs, v)
 	}
 }
 

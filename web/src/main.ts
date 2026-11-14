@@ -52,11 +52,10 @@ function wifiText(l: api.Link) {
   return ["wifi", l.wifi.ssid, sig.length ? `${Math.min(...sig)} dBm` : ""].filter(Boolean).join(" ");
 }
 
-// passing is the VLANs a link carries. With both ends known that is
-// the ones the ends agree on. With one end known it is what that end has.
+// passing is the VLANs a link carries: the ones that are not marked as
+// a mismatch. With only one end known that is all that end has.
 function passing(l: api.Link) {
-  const both = topo.nodes.find((n) => n.id === l.a.node)?.info && topo.nodes.find((n) => n.id === l.b.node)?.info;
-  return (l.vlans ?? []).filter((v) => (both ? v.a && v.a === v.b : true)).map((v) => v.vid);
+  return (l.vlans ?? []).filter((v) => !v.mismatch).map((v) => v.vid);
 }
 
 // vlan is the VLAN being set up, or null outside VLAN mode. The user
@@ -560,7 +559,6 @@ function renderLink(panel: HTMLElement, l: api.Link) {
   }
 
   panel.append(el("h3", "VLANs"));
-  const both = ends.every((x) => x.port);
   if (!l.vlans?.length) {
     panel.append(el("p", ends.some((x) => x.port) ? "No VLAN is set on this link." : "Unknown.", "hint"));
     return;
@@ -571,13 +569,17 @@ function renderLink(panel: HTMLElement, l: api.Link) {
   table.append(head);
   for (const v of l.vlans) {
     const tr = el("tr");
-    const cell = (mode: string | undefined, known: boolean) => el("td", mode ?? (known ? "missing" : "unknown"), mode ? "" : "hint");
-    tr.append(el("td", String(v.vid)), cell(v.a, !!ends[0].port), cell(v.b, !!ends[1].port));
-    if (both && v.a !== v.b) tr.className = "warn";
+    // A port with no VLANs at all is a plain port, which takes
+    // untagged frames as they are. That is different from a port
+    // that has VLANs but lacks this one.
+    const cell = (mode: string | undefined, p?: api.Interface) =>
+      el("td", mode ?? (!p ? "unknown" : p.vlans?.length ? "missing" : "plain port"), mode ? "" : "hint");
+    tr.append(el("td", String(v.vid)), cell(v.a, ends[0].port), cell(v.b, ends[1].port));
+    if (v.mismatch) tr.className = "warn";
     table.append(tr);
   }
   panel.append(table);
-  if (l.mismatch) panel.append(el("p", "The ends do not agree. Only VLANs set the same way on both ends pass.", "warn"));
+  if (l.mismatch) panel.append(el("p", "The marked VLANs do not get across this link. A VLAN passes when both ends carry it the same way, or when it is untagged towards a port with no VLANs.", "warn"));
 }
 
 // renderNets is the overview shown with nothing selected: every IP

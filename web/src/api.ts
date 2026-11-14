@@ -76,6 +76,7 @@ export interface LinkVlan {
   vid: number;
   a?: string;
   b?: string;
+  mismatch?: boolean;
 }
 
 export interface Link {

@@ -187,7 +187,33 @@ func TestLinkVLANMismatch(t *testing.T) {
 		t.Fatalf("got %d links, want 1", len(g.Links))
 	}
 	l := g.Links[0]
-	if !l.Mismatch || len(l.VLANs) != 2 || l.VLANs[0].A != l.VLANs[0].B || l.VLANs[1].A == l.VLANs[1].B {
+	if !l.Mismatch || len(l.VLANs) != 2 || l.VLANs[0].Mismatch || !l.VLANs[1].Mismatch {
 		t.Fatalf("unexpected link %+v", l)
+	}
+
+	tagged, untagged := func(vid int) device.PortVLAN { return device.PortVLAN{VID: vid, Tagged: true} },
+		func(vid int) device.PortVLAN { return device.PortVLAN{VID: vid} }
+	for _, tc := range []struct {
+		name string
+		a, b []device.PortVLAN
+		want bool
+	}{
+		// An access port facing a port with no VLANs is how a switch
+		// meets a host or a routed port. Nothing is wrong with it.
+		{"access to plain port", []device.PortVLAN{untagged(10)}, nil, false},
+		{"plain port to access", nil, []device.PortVLAN{untagged(10)}, false},
+		{"access both ends", []device.PortVLAN{untagged(10)}, []device.PortVLAN{untagged(10)}, false},
+		// A plain port does not understand tagged frames.
+		{"tagged to plain port", []device.PortVLAN{tagged(10)}, nil, true},
+		// Untagged frames end up in another VLAN at the far end.
+		{"access in different VLANs", []device.PortVLAN{untagged(10)}, []device.PortVLAN{untagged(20)}, true},
+		// The far end has VLANs but no untagged one to put them in.
+		{"access to trunk without it", []device.PortVLAN{untagged(10)}, []device.PortVLAN{tagged(20)}, true},
+		{"tagged one end, untagged the other", []device.PortVLAN{tagged(10)}, []device.PortVLAN{untagged(10)}, true},
+	} {
+		g := topology.Build([]topology.Device{sw("a", "b", tc.a...), sw("b", "a", tc.b...)})
+		if got := g.Links[0].Mismatch; got != tc.want {
+			t.Errorf("%s: mismatch %v, want %v (%+v)", tc.name, got, tc.want, g.Links[0].VLANs)
+		}
 	}
 }

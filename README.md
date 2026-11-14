@@ -81,8 +81,10 @@ A station that is not a managed device, such as a phone, is not drawn.
 
 Click a link to see what each end reports: link state, speed, spanning
 tree state, the VLANs it carries and for wifi the signal and rates. A
-link where the two ends disagree on the VLANs is drawn dashed in the
-warning colour.
+link where some VLAN does not get across is drawn dashed in the warning
+colour. A VLAN gets across when both ends carry it the same way, or
+when it is untagged towards a port with no VLANs at all, which is how
+an access port meets a plain port.
 
 ## Unused ports
 
