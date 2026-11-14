@@ -148,6 +148,18 @@ let them in. The tool cannot tell what version a file holds, so it
 judges an upgrade by the device starting from the slot that was
 written.
 
+## Unsaved config
+
+Every time the devices are read, the running config of each is compared
+with its startup config. A device where they differ would lose
+something on a restart. It gets a dashed frame in the warning colour on
+the map, a line in its panel, and is counted in the top bar.
+
+Save to startup in the top bar saves on every such device, after
+listing them. The button in a device's panel saves on that one. The
+"Save to startup" tick boxes on the changes the tool makes do the same
+thing right away.
+
 ## Backup
 
 Backup in the top bar reads the startup config of every device and

@@ -1,6 +1,9 @@
 package device
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestMgmtAddress(t *testing.T) {
 	for _, tc := range []struct {
@@ -21,6 +24,33 @@ func TestMgmtAddress(t *testing.T) {
 	} {
 		if got := mgmtAddress(tc.in); got != tc.want {
 			t.Errorf("mgmtAddress(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestSameConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a, b string
+		want bool
+	}{
+		{"identical", `{"sys":{"hostname":"a"}}`, `{"sys":{"hostname":"a"}}`, true},
+		{"key order", `{"a":1,"b":2}`, `{"b":2,"a":1}`, true},
+		{"a value differs", `{"sys":{"hostname":"a"}}`, `{"sys":{"hostname":"b"}}`, false},
+		{"something added", `{"if":[{"name":"e1"}]}`, `{"if":[{"name":"e1"},{"name":"e2"}]}`, false},
+		// What Infix has in running and not in startup without
+		// anything having been changed.
+		{"empty container on one side", `{"hw":{"wifi":{},"c":[{"name":"x"}]}}`, `{"hw":{"c":[{"name":"x"}]}}`, true},
+		{"nested empty containers", `{"a":{"b":{"c":{}}},"x":1}`, `{"x":1}`, true},
+		// A leaf of type empty is written as [null] and is a setting.
+		{"empty leaf", `{"if":{"enabled":[null]}}`, `{"if":{}}`, false},
+	} {
+		var a, b any
+		if json.Unmarshal([]byte(tc.a), &a) != nil || json.Unmarshal([]byte(tc.b), &b) != nil {
+			t.Fatalf("%s: bad test data", tc.name)
+		}
+		if got := sameConfig(a, b); got != tc.want {
+			t.Errorf("%s: same %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

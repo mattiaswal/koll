@@ -5,8 +5,10 @@ package device
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/netip"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -35,6 +37,11 @@ type Info struct {
 	Neighbors  []Neighbor  `json:"neighbors"`
 	// Software is nil for a device that does not report it.
 	Software *Software `json:"software,omitempty"`
+	// Config is "saved" when the running config is the same as the
+	// startup config, and "unsaved" when it is not, so that a restart
+	// would lose something. Empty when the device does not let both
+	// be read.
+	Config string `json:"config,omitempty"`
 }
 
 type Interface struct {
@@ -333,6 +340,7 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 
 	// Optional, and not worth failing the whole read for.
 	info.Software, _ = ReadSoftware(ctx, c)
+	info.Config = configState(ctx, c)
 
 	if mods["ietf-hardware"] {
 		var hw struct {
@@ -487,6 +495,61 @@ func mgmtAddress(addrs []string) string {
 		}
 	}
 	return best
+}
+
+// configState compares the running and the startup datastore. They are
+// compared as data, so the order of names and the layout of the text
+// do not matter.
+//
+// Containers with nothing in them are left out of the comparison. A
+// device can have one in running and not in startup without anything
+// having been changed, Infix does. The price is that switching on a
+// feature that is configured by an empty container alone, and nothing
+// else, is not seen as a change.
+func configState(ctx context.Context, c *restconf.Client) string {
+	var running, startup any
+	for name, into := range map[string]*any{"running": &running, "startup": &startup} {
+		raw, err := c.Datastore(ctx, name)
+		if err != nil || json.Unmarshal(raw, into) != nil {
+			return ""
+		}
+	}
+	if sameConfig(running, startup) {
+		return "saved"
+	}
+	return "unsaved"
+}
+
+func sameConfig(a, b any) bool {
+	a, _ = prune(a)
+	b, _ = prune(b)
+	return reflect.DeepEqual(a, b)
+}
+
+// prune removes what holds no value: empty containers, empty lists, and
+// containers that only hold such. The second result is false when
+// nothing is left. A null is a value, it is how a leaf of type empty
+// is written.
+func prune(v any) (any, bool) {
+	switch v := v.(type) {
+	case map[string]any:
+		out := map[string]any{}
+		for k, e := range v {
+			if e, ok := prune(e); ok {
+				out[k] = e
+			}
+		}
+		return out, len(out) > 0
+	case []any:
+		out := []any{}
+		for _, e := range v {
+			if e, ok := prune(e); ok {
+				out = append(out, e)
+			}
+		}
+		return out, len(out) > 0
+	}
+	return v, true
 }
 
 // shortIdentity drops the module prefix from an identityref value.

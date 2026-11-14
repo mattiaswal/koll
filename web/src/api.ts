@@ -37,7 +37,18 @@ export interface Info {
   modules: number;
   interfaces: Interface[];
   software?: { compatible: string; booted?: string; version?: string };
+  config?: "saved" | "unsaved";
 }
+
+export interface SaveResult {
+  id: string;
+  label: string;
+  error?: string;
+}
+
+// saveConfig copies running to startup on the given devices and
+// returns the topology as it is after.
+export const saveConfig = (nodes: string[]) => call<{ results: SaveResult[]; topology: Topology }>("POST", "/api/save", { nodes });
 
 export interface UpgradeDevice {
   id: string;

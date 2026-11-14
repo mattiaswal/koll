@@ -127,6 +127,7 @@ tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
 .state-done { color: var(--ok); }
 .state-failed { color: var(--bad); }
 .state-skipped, .state-waiting { color: var(--muted); }
+#status .warn { margin-left: 4px; }
 .hint { color: var(--muted); }
 .warn { color: var(--warn); overflow-wrap: anywhere; }
 td button { padding: 1px 7px; }

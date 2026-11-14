@@ -142,6 +142,8 @@ function applyStyle() {
     { selector: "node.infix.net", style: { "underlay-color": css("--ok"), "underlay-opacity": 0.45 } },
     { selector: "node.infix.path", style: { "underlay-color": css("--accent"), "underlay-opacity": 0.55 } },
     // A frame, so a selected device still shows its glow.
+    // Running config that is not saved to startup.
+    { selector: "node.unsaved", style: { "border-width": 3, "border-color": css("--warn"), "border-style": "dashed" } },
     { selector: "node.infix:selected", style: { "border-width": 3, "border-color": css("--text") } },
     {
       selector: "edge",
@@ -202,7 +204,11 @@ function render(t: api.Topology) {
         group: "nodes" as const,
         data: { id: n.id, label: [n.label, ...netLabel(n.id)].join("\n") },
         position: pos.get(n.id),
-        classes: [!n.managed ? "unmanaged" : n.error ? "error" : "", n.info?.driver === "infix" ? "infix" : ""].join(" "),
+        classes: [
+          !n.managed ? "unmanaged" : n.error ? "error" : "",
+          n.info?.driver === "infix" ? "infix" : "",
+          n.info?.config === "unsaved" ? "unsaved" : "",
+        ].join(" "),
       })),
     );
     cy.add(
@@ -1284,6 +1290,12 @@ function renderPanel() {
     panel.append(form);
   }
   if (node.error) panel.append(el("p", node.error, "error"));
+  if (i?.config === "unsaved") {
+    panel.append(el("p", "The running config is not saved to startup. What differs is lost when the device restarts.", "warn"));
+    const btn = el("button", "Save to startup");
+    btn.onclick = () => save([node]);
+    panel.append(btn);
+  }
 
   if (i) {
     const peer = peers(node.id);
@@ -1323,6 +1335,48 @@ function renderPanel() {
   panel.append(rm);
 }
 
+const unsavedNodes = () => topo.nodes.filter((n) => n.info?.config === "unsaved");
+
+// showStatus is the summary in the top bar: how many devices, how many
+// that cannot be reached, and how many that would lose config on a
+// restart.
+function showStatus(note?: string) {
+  const s = $("#status");
+  const bad = topo.nodes.filter((n) => n.error).length;
+  const managed = topo.nodes.filter((n) => n.managed).length;
+  const unsaved = unsavedNodes().length;
+  s.className = "";
+  s.textContent = (note ? note + " " : "") + `${managed} devices` + (bad ? `, ${bad} unreachable` : "");
+  if (unsaved) s.append(el("span", `, ${unsaved} with config not saved to startup`, "warn"));
+}
+
+// save copies running to startup on some devices, after asking.
+async function save(nodes: api.Node[]) {
+  if (nodes.length === 0) {
+    showStatus("Nothing to save, every device has its running config in startup.");
+    return;
+  }
+  const names = nodes.map((n) => n.label).join(", ");
+  if (!confirm(`Save the running config to startup on ${nodes.length === 1 ? names : `${nodes.length} devices: ${names}`}?`)) return;
+  const s = $("#status");
+  s.className = "";
+  s.textContent = "Saving…";
+  try {
+    const r = await api.saveConfig(nodes.map((n) => n.id));
+    render(r.topology);
+    const failed = r.results.filter((x) => x.error);
+    if (failed.length) {
+      showStatus();
+      showError(`Not saved on ${failed.map((x) => `${x.label} (${x.error})`).join(", ")}`);
+    } else {
+      showStatus(`Saved on ${r.results.length} ${r.results.length === 1 ? "device" : "devices"}.`);
+    }
+  } catch (e) {
+    showError(e);
+  }
+}
+$("#save").addEventListener("click", () => save(unsavedNodes()));
+
 function showError(e: unknown) {
   const s = $("#status");
   s.textContent = e instanceof Error ? e.message : String(e);
@@ -1339,9 +1393,7 @@ async function run(fn: () => Promise<api.Topology>) {
   s.textContent = "Working…";
   try {
     render(await fn());
-    const bad = topo.nodes.filter((n) => n.error).length;
-    const managed = topo.nodes.filter((n) => n.managed).length;
-    s.textContent = `${managed} devices` + (bad ? `, ${bad} unreachable` : "");
+    showStatus();
   } catch (e) {
     showError(e);
   } finally {
