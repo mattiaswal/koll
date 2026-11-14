@@ -587,8 +587,16 @@ function renderLink(panel: HTMLElement, l: api.Link) {
 // devices on the map and lists their addresses.
 function renderNets(panel: HTMLElement) {
   panel.append(el("p", "Select a device or a link on the map.", "hint"));
-  if (topo.nets.length === 0) return;
   panel.append(el("h2", "IP networks"));
+  if (!net) {
+    const add = el("button", "New network on a VLAN");
+    add.onclick = () => {
+      net = { vid: "", prefix: "", skip: new Set(), save: false };
+      renderPanel();
+    };
+    panel.append(add);
+  }
+  if (topo.nets.length === 0) return;
   const table = el("table");
   const head = el("tr");
   head.append(el("th", "Network"), el("th", "Devices"));
@@ -612,6 +620,169 @@ function renderNets(panel: HTMLElement) {
     }
   }
   panel.append(table);
+}
+
+// net is the IP network being put on a VLAN, or null. The switches that
+// carry the VLAN are offered, and each one that is ticked gets a VLAN
+// interface on its bridge and the next free address.
+interface NetDraft {
+  vid: string;
+  prefix: string;
+  skip: Set<string>; // switches the user unticked
+  save: boolean;
+  plan?: api.NetworkPlan;
+  results?: api.NetworkResult[];
+  busy?: boolean;
+  error?: string;
+}
+let net: NetDraft | null = null;
+
+// carriers is the managed switches that have the VLAN on some port.
+function carriers(vid: number) {
+  return topo.nodes.filter((n) => n.managed && n.info?.interfaces.some((p) => p.vlans?.some((v) => v.vid === vid)));
+}
+
+function netRequest(): api.NetworkRequest | null {
+  const vid = Number(net?.vid);
+  if (!net || !Number.isInteger(vid) || vid < 1 || vid > 4094 || !net.prefix.includes("/")) return null;
+  const nodes = carriers(vid).filter((n) => !net!.skip.has(n.id)).map((n) => n.id);
+  return nodes.length ? { vid, prefix: net.prefix.trim(), nodes } : null;
+}
+
+async function netCall(fn: (r: api.NetworkRequest) => Promise<void>) {
+  const req = netRequest();
+  if (!net || !req) return;
+  net.busy = true;
+  net.error = undefined;
+  renderPanel();
+  try {
+    await fn(req);
+  } catch (e) {
+    if (net) net.error = e instanceof Error ? e.message : String(e);
+  }
+  if (net) net.busy = false;
+  renderPanel();
+}
+
+function renderNet() {
+  const n = net!;
+  const box = el("div");
+  box.id = "netbox";
+  box.append(el("h2", "IP network on a VLAN"));
+
+  // Typing redraws only what depends on it, so the field keeps focus.
+  const redraw = (keep: string) => {
+    n.plan = n.results = undefined;
+    renderPanel();
+    $<HTMLInputElement>(`#netbox input[name=${keep}]`).focus();
+  };
+  const row = el("div", undefined, "row");
+  const vid = el("input");
+  vid.type = "number";
+  vid.name = "vid";
+  vid.min = "1";
+  vid.max = "4094";
+  vid.placeholder = "VLAN ID";
+  vid.value = n.vid;
+  vid.onchange = () => {
+    n.vid = vid.value;
+    n.skip.clear();
+    redraw("prefix");
+  };
+  const prefix = el("input");
+  prefix.name = "prefix";
+  prefix.placeholder = "Network, 10.10.0.0/24";
+  prefix.value = n.prefix;
+  prefix.oninput = () => {
+    n.prefix = prefix.value;
+    if (n.plan || n.results) redraw("prefix");
+    else previewBtn.disabled = !netRequest() || !!n.busy;
+  };
+  const previewBtn = el("button", "Preview");
+  previewBtn.disabled = !netRequest() || !!n.busy;
+  previewBtn.onclick = () =>
+    netCall(async (req) => {
+      n.plan = n.results = undefined;
+      n.plan = await api.planNetwork(req);
+    });
+  const close = el("button", "Close");
+  close.onclick = () => {
+    net = null;
+    renderPanel();
+  };
+  row.append(vid, prefix);
+  box.append(row);
+
+  const num = Number(n.vid);
+  if (n.vid && Number.isInteger(num)) {
+    const list = carriers(num);
+    if (list.length === 0) {
+      box.append(el("p", `No switch carries VLAN ${num}. Create the VLAN first, with New VLAN.`, "hint"));
+    } else if (!n.plan) {
+      box.append(el("p", `These switches carry VLAN ${num}. Each one that is ticked gets an interface vlan${num} on its bridge and the next free address.`, "hint"));
+      for (const node of list) {
+        const label = el("label");
+        const tick = el("input");
+        tick.type = "checkbox";
+        tick.checked = !n.skip.has(node.id);
+        tick.onchange = () => {
+          if (tick.checked) n.skip.delete(node.id);
+          else n.skip.add(node.id);
+          previewBtn.disabled = !netRequest() || !!n.busy;
+        };
+        label.append(tick, " " + node.label);
+        box.append(label);
+      }
+    }
+  } else {
+    box.append(el("p", "Give the VLAN the network is for, and the network.", "hint"));
+  }
+
+  if (n.busy) box.append(el("p", "Working…", "hint"));
+  if (n.error) box.append(el("p", n.error, "error"));
+
+  const actions = el("div", undefined, "row");
+  actions.append(previewBtn);
+  if (n.plan) {
+    for (const d of n.plan.devices) {
+      const res = n.results?.find((r) => r.node === d.node);
+      box.append(el("h3", d.label + (d.address ? ` ${d.address}` : "") + (res ? `: ${res.status}${res.saved ? ", saved" : ""}` : "")));
+      if (res?.error) box.append(el("p", res.error, "error"));
+      if (res?.saveError) box.append(el("p", `Not saved to startup: ${res.saveError}`, "error"));
+      if (d.error) box.append(el("p", d.error, "error"));
+      else if (d.changes.length === 0) box.append(el("p", "Nothing to change.", "hint"));
+      else {
+        const ul = el("ul");
+        for (const c of d.changes) ul.append(el("li", c));
+        box.append(ul);
+      }
+    }
+    if (!n.results) {
+      if (!n.plan.ok) box.append(el("p", "Nothing can be applied until the errors above are gone.", "error"));
+      else if (n.plan.devices.some((d) => d.changes.length > 0)) {
+        const count = n.plan.devices.length;
+        const apply = el("button", `Apply to ${count} ${count === 1 ? "switch" : "switches"}`);
+        apply.disabled = !!n.busy;
+        apply.onclick = () =>
+          netCall(async (req) => {
+            const r = await api.applyNetwork(req, n.save);
+            n.plan = r.plan;
+            n.results = r.results;
+            render(await api.getTopology());
+          });
+        const label = el("label");
+        const save = el("input");
+        save.type = "checkbox";
+        save.checked = n.save;
+        save.onchange = () => (n.save = save.checked);
+        label.append(save, " Save to startup");
+        actions.append(apply, label);
+      }
+    }
+  }
+  actions.append(close);
+  box.append(actions);
+  return box;
 }
 
 // addr is the address change the user is looking at, or null.
@@ -1023,6 +1194,7 @@ function renderPanel() {
   const panel = $("#panel");
   panel.replaceChildren();
   $("#vlan").hidden = vlan !== null;
+  if (net) panel.append(renderNet());
   if (addr) panel.append(renderAddr());
   if (unused) panel.append(renderUnused());
   if (upgradeBox) panel.append(upgradeBox);
@@ -1065,7 +1237,7 @@ function renderPanel() {
   );
   if (i) {
     panel.append(el("h3", "IP addresses"));
-    const table = el("table");
+    const table = el("table", undefined, "wide");
     for (const p of i.interfaces) {
       for (const a of p.addresses ?? []) {
         const tr = el("tr");
@@ -1106,7 +1278,7 @@ function renderPanel() {
 
   if (i) {
     const peer = peers(node.id);
-    const table = el("table");
+    const table = el("table", undefined, "wide");
     const head = el("tr");
     head.append(el("th", "Port"), el("th", "Type"), el("th", "Link"), el("th", "VLANs"), el("th", "Connected to"));
     if (vlan) head.append(el("th"));

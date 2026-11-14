@@ -114,6 +114,41 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const getTopology = () => call<Topology>("GET", "/api/topology");
+export interface NetworkRequest {
+  vid: number;
+  prefix: string;
+  nodes: string[];
+}
+
+export interface L3Plan {
+  node: string;
+  label: string;
+  bridge?: string;
+  interface?: string;
+  address?: string;
+  changes: string[];
+  error?: string;
+}
+
+export interface NetworkPlan {
+  prefix: string;
+  devices: L3Plan[];
+  ok: boolean;
+}
+
+export interface NetworkResult {
+  node: string;
+  label: string;
+  status: "applied" | "unchanged" | "failed";
+  error?: string;
+  saved?: boolean;
+  saveError?: string;
+}
+
+export const planNetwork = (r: NetworkRequest) => call<NetworkPlan>("POST", "/api/network/plan", r);
+export const applyNetwork = (r: NetworkRequest, save: boolean) =>
+  call<{ plan: NetworkPlan; results: NetworkResult[] }>("POST", "/api/network/apply", { ...r, save });
+
 export interface AddressRequest {
   node: string;
   port: string;

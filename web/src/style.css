@@ -56,8 +56,14 @@ main { flex: 1; display: flex; min-height: 0; }
 }
 #console-bar button { padding: 2px 9px; }
 #term { flex: 1; min-height: 0; padding: 6px 0 0 8px; background: #000; }
+/* The panel is as wide as its widest table needs, within limits. Text
+   wraps to that width, it does not push it out. */
 #panel {
-  width: 340px; max-width: 45vw; overflow: auto; padding: 14px 16px;
+  width: min-content; min-width: 420px; max-width: 60vw; overflow: auto; padding: 14px 16px;
+  /* Room for the vertical scrollbar is always there. Otherwise it takes
+     its width from the content when it appears, and that brings a
+     horizontal one. */
+  scrollbar-gutter: stable;
   background: var(--surface); border-left: 1px solid var(--line);
 }
 #panel:empty::before { content: "Select a device or a link on the map."; color: var(--muted); }
@@ -67,6 +73,7 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+table.wide td, table.wide th { white-space: nowrap; }
 th, td { text-align: left; padding: 3px 6px 3px 0; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 500; }
 #vlanbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
@@ -81,6 +88,15 @@ tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
 #vlanbox input[type=number] { width: 90px; }
 #vlanbox input[type=checkbox] { width: auto; }
 #vlanbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+#netbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
+#netbox h2 { margin-bottom: 6px; }
+#netbox h3 { font-size: 14px; margin: 10px 0 2px; }
+#netbox ul { margin: 0 0 6px; padding-left: 18px; }
+#netbox p { margin: 6px 0; }
+#netbox label { display: block; }
+#netbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+#netbox input[type=checkbox] { width: auto; }
+#netbox input[type=number] { width: 90px; }
 #addrbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
 #addrbox h2 { margin-bottom: 6px; }
 #addrbox ul { margin: 0 0 6px; padding-left: 18px; }
@@ -119,5 +135,5 @@ td button { padding: 1px 7px; }
 
 @media (max-width: 700px) {
   main { flex-direction: column; }
-  #panel { width: auto; max-width: none; max-height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
+  #panel { width: auto; min-width: 0; max-width: none; max-height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
 }

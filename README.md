@@ -87,6 +87,20 @@ device got from DHCP or by itself. Removing the address the tool
 reaches the device on takes an extra tick in a box, since it cuts the
 tool off.
 
+### A network on a VLAN
+
+New network on a VLAN, in the list of IP networks, puts switches on one
+IP network in one go. Give the VLAN and the network, and tick the
+switches, out of those that carry the VLAN. Each gets the next free
+address in the network.
+
+On a VLAN filtering bridge the address does not go on a port or on the
+bridge. Each switch gets a VLAN interface on top of its bridge, `vlan10`
+for VLAN 10, and the bridge itself becomes a tagged member of the VLAN
+so that frames reach that interface. A switch that already has an
+address in the network keeps it. If one of the switches cannot be done,
+nothing is written to any of them.
+
 ## Links
 
 Wired links come from LLDP. Wifi links come from the radio state: an
