@@ -2,6 +2,7 @@ import cytoscape from "cytoscape";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import jack from "./jack.png";
 import * as api from "./api";
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -80,6 +81,22 @@ const cy = cytoscape({
   maxZoom: 2.5,
 });
 
+// fitView shows the whole network, without blowing a small one up.
+// The view then follows the size of the map area until the user pans
+// or zooms, which makes it theirs to keep.
+let autoView = false;
+function fitView() {
+  cy.resize();
+  cy.fit(undefined, 60);
+  if (cy.zoom() > 1) cy.zoom({ level: 1, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
+  autoView = true;
+}
+cy.on("scrollzoom pinchzoom dragpan", () => (autoView = false));
+new ResizeObserver(() => {
+  if (autoView && cy.nodes().nonempty()) fitView();
+  else cy.resize();
+}).observe($("#map"));
+
 function applyStyle() {
   cy.style([
     {
@@ -105,6 +122,28 @@ function applyStyle() {
     { selector: "node.net", style: { "background-color": css("--ok") } },
     { selector: "node.path", style: { "background-color": css("--accent"), "border-color": css("--accent") } },
     { selector: "node:selected", style: { "border-color": css("--text"), "border-width": 4 } },
+    // An Infix device is drawn as Jack, the Infix penguin. The picture
+    // has its own outline, so what the border and fill say on other
+    // nodes is said with a glow behind it instead.
+    {
+      selector: "node.infix",
+      style: {
+        shape: "rectangle",
+        width: 58,
+        height: 44,
+        "background-image": jack,
+        "background-fit": "contain",
+        "background-opacity": 0,
+        "border-width": 0,
+        "underlay-padding": 7,
+        "underlay-shape": "round-rectangle",
+      },
+    },
+    { selector: "node.infix.error", style: { "underlay-color": css("--bad"), "underlay-opacity": 0.45 } },
+    { selector: "node.infix.net", style: { "underlay-color": css("--ok"), "underlay-opacity": 0.45 } },
+    { selector: "node.infix.path", style: { "underlay-color": css("--accent"), "underlay-opacity": 0.55 } },
+    // A frame, so a selected device still shows its glow.
+    { selector: "node.infix:selected", style: { "border-width": 3, "border-color": css("--text") } },
     {
       selector: "edge",
       style: {
@@ -164,7 +203,7 @@ function render(t: api.Topology) {
         group: "nodes" as const,
         data: { id: n.id, label: [n.label, ...netLabel(n.id)].join("\n") },
         position: pos.get(n.id),
-        classes: !n.managed ? "unmanaged" : n.error ? "error" : "",
+        classes: [!n.managed ? "unmanaged" : n.error ? "error" : "", n.info?.driver === "infix" ? "infix" : ""].join(" "),
       })),
     );
     cy.add(
@@ -198,12 +237,10 @@ function render(t: api.Topology) {
       nodeOverlap: 40,
       nodeDimensionsIncludeLabels: true,
     } as cytoscape.LayoutOptions).run();
-    cy.fit(undefined, 60);
-    if (cy.zoom() > 1) cy.zoom({ level: 1, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
+    fitView();
     persist(cy.nodes());
   } else if (fresh.length > 0 || first) {
-    cy.fit(undefined, 60);
-    if (cy.zoom() > 1) cy.zoom({ level: 1, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
+    fitView();
     persist(cy.nodes().filter((n) => fresh.some((f) => f.id === n.id())));
   }
 
