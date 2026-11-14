@@ -501,11 +501,13 @@ func mgmtAddress(addrs []string) string {
 // compared as data, so the order of names and the layout of the text
 // do not matter.
 //
-// Containers with nothing in them are left out of the comparison. A
-// device can have one in running and not in startup without anything
-// having been changed, Infix does. The price is that switching on a
-// feature that is configured by an empty container alone, and nothing
-// else, is not seen as a change.
+// A plain container with nothing in it says nothing, and a device can
+// have one in running and not in startup without anything having been
+// changed. Infix does. So those are left out of the comparison. An
+// empty presence container is a setting and is compared. To tell the
+// two apart the YANG models are needed, and they are only read when
+// empty containers are all that differs. If the device does not hand
+// them out, empty containers are all left out.
 func configState(ctx context.Context, c *restconf.Client) string {
 	var running, startup any
 	for name, into := range map[string]*any{"running": &running, "startup": &startup} {
@@ -514,28 +516,41 @@ func configState(ctx context.Context, c *restconf.Client) string {
 			return ""
 		}
 	}
-	if sameConfig(running, startup) {
+	switch {
+	case reflect.DeepEqual(running, startup):
+		return "saved"
+	case !sameConfig(running, startup, nil):
+		return "unsaved"
+	case sameConfig(running, startup, presenceContainers(ctx, c)):
 		return "saved"
 	}
 	return "unsaved"
 }
 
-func sameConfig(a, b any) bool {
-	a, _ = prune(a)
-	b, _ = prune(b)
+// sameConfig compares two datastores, leaving out what holds no value.
+// presence is the names of the containers that are a setting even when
+// empty. With nil, no empty container counts.
+func sameConfig(a, b any, presence map[string]bool) bool {
+	a, _ = prune(a, presence)
+	b, _ = prune(b, presence)
 	return reflect.DeepEqual(a, b)
 }
 
-// prune removes what holds no value: empty containers, empty lists, and
-// containers that only hold such. The second result is false when
-// nothing is left. A null is a value, it is how a leaf of type empty
-// is written.
-func prune(v any) (any, bool) {
+// prune removes what holds no value: empty plain containers, empty
+// lists, and containers that only hold such. The second result is false
+// when nothing is left. A null is a value, it is how a leaf of type
+// empty is written.
+func prune(v any, presence map[string]bool) (any, bool) {
 	switch v := v.(type) {
 	case map[string]any:
 		out := map[string]any{}
 		for k, e := range v {
-			if e, ok := prune(e); ok {
+			e, ok := prune(e, presence)
+			// The name in the data may have the module in front.
+			if _, isContainer := e.(map[string]any); !ok && isContainer && presence[k[strings.LastIndexByte(k, ':')+1:]] {
+				ok = true
+			}
+			if ok {
 				out[k] = e
 			}
 		}
@@ -543,7 +558,7 @@ func prune(v any) (any, bool) {
 	case []any:
 		out := []any{}
 		for _, e := range v {
-			if e, ok := prune(e); ok {
+			if e, ok := prune(e, presence); ok {
 				out = append(out, e)
 			}
 		}

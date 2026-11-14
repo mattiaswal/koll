@@ -155,6 +155,16 @@ with its startup config. A device where they differ would lose
 something on a restart. It gets a dashed frame in the warning colour on
 the map, a line in its panel, and is counted in the top bar.
 
+An empty container needs care in that comparison. A plain YANG
+container only groups things, and a device may have an empty one in
+running and not in startup without anything having been changed. Infix
+does. A presence container is a setting by being there, such as
+`ietf-ip:ipv6` on an interface, which turns IPv6 on with its defaults.
+The two look the same in the data, so the tool reads the YANG models
+from the device, once per software version, to know which is which. A
+device that does not hand its models out at `/yang/` has all its empty
+containers left out of the comparison.
+
 Save to startup in the top bar saves on every such device, after
 listing them. The button in a device's panel saves on that one. The
 "Save to startup" tick boxes on the changes the tool makes do the same

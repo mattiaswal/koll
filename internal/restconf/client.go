@@ -167,6 +167,29 @@ func decode(data []byte, out any) error {
 	return json.Unmarshal(data, out)
 }
 
+// Fetch reads a file from the device outside the RESTCONF API, such as
+// a YANG model. The path is from the root of the server.
+func (c *Client) Fetch(ctx context.Context, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth(c.user, c.pass)
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, &Error{Status: resp.StatusCode}
+	}
+	return data, nil
+}
+
 // Get reads path, which is relative to the API root, for example
 // "/data/ietf-system:system".
 func (c *Client) Get(ctx context.Context, path string, out any) error {

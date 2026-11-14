@@ -2,6 +2,7 @@ package device
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -29,6 +30,7 @@ func TestMgmtAddress(t *testing.T) {
 }
 
 func TestSameConfig(t *testing.T) {
+	presence := map[string]bool{"ipv6": true, "vlans": true}
 	for _, tc := range []struct {
 		name string
 		a, b string
@@ -39,9 +41,13 @@ func TestSameConfig(t *testing.T) {
 		{"a value differs", `{"sys":{"hostname":"a"}}`, `{"sys":{"hostname":"b"}}`, false},
 		{"something added", `{"if":[{"name":"e1"}]}`, `{"if":[{"name":"e1"},{"name":"e2"}]}`, false},
 		// What Infix has in running and not in startup without
-		// anything having been changed.
-		{"empty container on one side", `{"hw":{"wifi":{},"c":[{"name":"x"}]}}`, `{"hw":{"c":[{"name":"x"}]}}`, true},
-		{"nested empty containers", `{"a":{"b":{"c":{}}},"x":1}`, `{"x":1}`, true},
+		// anything having been changed: a plain container.
+		{"empty plain container", `{"hw":{"infix-hardware:wifi":{},"c":[{"name":"x"}]}}`, `{"hw":{"c":[{"name":"x"}]}}`, true},
+		{"nested empty plain containers", `{"a":{"b":{"c":{}}},"x":1}`, `{"x":1}`, true},
+		// Turning IPv6 on with nothing but its defaults is a change.
+		{"empty presence container", `{"if":[{"name":"e1","ietf-ip:ipv6":{}}]}`, `{"if":[{"name":"e1"}]}`, false},
+		{"presence container inside plain ones", `{"a":{"b":{"vlans":{}}}}`, `{}`, false},
+		{"presence container on both sides", `{"a":{"vlans":{}}}`, `{"a":{"vlans":{}}}`, true},
 		// A leaf of type empty is written as [null] and is a setting.
 		{"empty leaf", `{"if":{"enabled":[null]}}`, `{"if":{}}`, false},
 	} {
@@ -49,8 +55,46 @@ func TestSameConfig(t *testing.T) {
 		if json.Unmarshal([]byte(tc.a), &a) != nil || json.Unmarshal([]byte(tc.b), &b) != nil {
 			t.Fatalf("%s: bad test data", tc.name)
 		}
-		if got := sameConfig(a, b); got != tc.want {
+		if got := sameConfig(a, b, presence); got != tc.want {
 			t.Errorf("%s: same %v, want %v", tc.name, got, tc.want)
 		}
+	}
+	// Without the models, no empty container counts.
+	var a, b any
+	json.Unmarshal([]byte(`{"if":[{"name":"e1","ietf-ip:ipv6":{}}]}`), &a)
+	json.Unmarshal([]byte(`{"if":[{"name":"e1"}]}`), &b)
+	if !sameConfig(a, b, nil) {
+		t.Error("without models, an empty container was counted")
+	}
+}
+
+func TestPresenceNames(t *testing.T) {
+	got := presenceNames(`
+module example {
+  // container hidden { presence "in a comment"; }
+  /* container alsohidden { presence "x"; } */
+  container plain {
+    description "says presence in a string, and has a { brace";
+    leaf a { type string; }
+    container inner {
+      presence "Enables" + " the thing";
+      leaf b { type string; }
+    }
+  }
+  augment "/if:interfaces/if:interface" {
+    container ipv6 {
+      presence
+        'Enables IPv6';
+      container autoconf { leaf x { type boolean; } }
+    }
+  }
+  grouping g {
+    container vlans { if-feature f; presence "VLAN filtering"; }
+  }
+  list l { key "k"; leaf k { type string; } leaf presence { type string; } }
+}`)
+	want := "inner ipv6 vlans"
+	if s := strings.Join(got, " "); s != want {
+		t.Errorf("presence containers %q, want %q", s, want)
 	}
 }
