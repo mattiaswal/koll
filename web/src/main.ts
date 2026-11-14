@@ -516,6 +516,15 @@ function renderVlan() {
   return box;
 }
 
+// linkText is the Link column. A port with nothing plugged in says down
+// or lower-layer-down depending on the hardware, which is the same
+// thing to the reader.
+function linkText(p: api.Interface) {
+  if (p.adminStatus === "down") return "disabled";
+  if (["down", "lower-layer-down", "not-present"].includes(p.operStatus)) return "no link";
+  return p.operStatus;
+}
+
 const speedText = (p?: api.Interface) =>
   p?.speed ? (p.speed >= 1000 ? `${p.speed / 1000} Gbit/s` : `${p.speed} Mbit/s`) + (p.duplex ? `, ${p.duplex} duplex` : "") : undefined;
 
@@ -1285,7 +1294,7 @@ function renderPanel() {
     table.append(head);
     for (const p of i.interfaces) {
       const tr = el("tr");
-      tr.append(el("td", p.name), el("td", p.type), el("td", p.adminStatus === "down" ? "disabled" : p.operStatus, p.operStatus === "up" ? "up" : "down"), el("td", (p.vlans ?? []).map((v) => v.vid + (v.tagged ? "t" : "u")).join(" ")), el("td", peer.get(p.name) ?? ""));
+      tr.append(el("td", p.name), el("td", p.type), el("td", linkText(p), p.operStatus === "up" ? "up" : "down"), el("td", (p.vlans ?? []).map((v) => v.vid + (v.tagged ? "t" : "u")).join(" ")), el("td", peer.get(p.name) ?? ""));
       if (vlan) {
         const td = el("td");
         // Any port can be an end, also one with a neighbor, since the

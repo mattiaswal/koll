@@ -11,6 +11,18 @@ import (
 	"github.com/mattiaswal/koll/internal/device"
 )
 
+// noLink reports whether an oper-status means there is no link. A
+// switch port with nothing plugged in says lower-layer-down, a plain
+// network card says down. Dormant, testing and unknown are left alone:
+// the port is doing something, or nobody knows.
+func noLink(operStatus string) bool {
+	switch operStatus {
+	case "down", "lower-layer-down", "not-present":
+		return true
+	}
+	return false
+}
+
 // unusedPorts is the Ethernet ports of a device that are switched on
 // but have no link. Bridges, VLAN interfaces, wifi and the loopback are
 // not ports in this sense, and a port that is disabled already has
@@ -21,7 +33,7 @@ func unusedPorts(info *device.Info) []string {
 		return out
 	}
 	for _, i := range info.Interfaces {
-		if i.Type == "ethernet" && i.OperStatus == "down" && i.AdminStatus != "down" {
+		if i.Type == "ethernet" && noLink(i.OperStatus) && i.AdminStatus != "down" {
 			out = append(out, i.Name)
 		}
 	}

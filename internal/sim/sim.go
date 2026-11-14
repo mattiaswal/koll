@@ -282,7 +282,9 @@ func (d *Device) oper(node string) (any, bool) {
 	case "ietf-interfaces:interfaces":
 		ifs := []obj{{"name": "lo", "type": "infix-if-type:loopback", "oper-status": "up"}}
 		for i, p := range d.Ports {
-			st, admin := "down", "up"
+			// A switch port with nothing plugged in says
+			// lower-layer-down, like on real hardware.
+			st, admin := "lower-layer-down", "up"
 			if _, ok := d.peers[p]; ok {
 				st = "up"
 			}
