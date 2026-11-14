@@ -185,10 +185,31 @@ func Build(devs []Device) *Graph {
 		if d.Info == nil {
 			continue
 		}
+		// How many neighbors each port hears, to tell a port with one
+		// device behind it from one that hears a whole network.
+		heard := map[string]int{}
+		for _, nb := range d.Info.Neighbors {
+			heard[nb.LocalPort]++
+		}
 		for _, nb := range d.Info.Neighbors {
 			peer, ok := byMAC[nb.ChassisID]
 			if !ok && nb.SystemName != "" {
 				peer, ok = byName[nb.SystemName]
+			}
+			// A wifi station has one link, to its access point. But
+			// the access point relays LLDP between its stations, so a
+			// station hears the others as if they were neighbors. Only
+			// the access point itself counts. When the access point is
+			// not managed there is no telling which neighbor it is,
+			// unless there is just one.
+			if w := port(d.Info, nb.LocalPort); w != nil && w.Wifi != nil && w.Wifi.Mode == "station" {
+				if ap, managed := byMAC[w.Wifi.BSSID]; managed {
+					if !ok || peer != ap {
+						continue
+					}
+				} else if heard[nb.LocalPort] > 1 {
+					continue
+				}
 			}
 			if ok {
 				if peer != d.ID {
@@ -337,6 +358,16 @@ func Build(devs []Device) *Graph {
 					// part of the network.
 					if kind == "mesh" {
 						radio(local, End{Node: stranger(p.MAC, p.MAC)}, kind, w.SSID, p.Radio)
+						continue
+					}
+					// A station that is on the map anyway, because it
+					// speaks LLDP, has its link marked as the radio
+					// link it is.
+					for _, l := range links {
+						if l.A == local && device.NormMAC(l.B.Port) == p.MAC {
+							r := p.Radio
+							l.Wifi = &Wifi{Kind: kind, SSID: w.SSID, A: &r}
+						}
 					}
 				}
 			}

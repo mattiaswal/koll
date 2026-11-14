@@ -170,6 +170,67 @@ func TestNets(t *testing.T) {
 	}
 }
 
+// Two stations on one access point hear each other's LLDP, because the
+// access point relays it. That is not a link between them. Each has one
+// link, to the access point.
+func TestStationsAreNotNeighbors(t *testing.T) {
+	const apMAC, xenaMAC, laptopMAC = "02:00:00:00:01:10", "02:00:00:00:02:10", "48:45:e6:da:62:4d"
+	ap := topology.Device{ID: "jaffa", Info: &device.Info{
+		Hostname: "jaffa",
+		Interfaces: []device.Interface{{Name: "wifi1-home", MAC: apMAC, Wifi: &device.Wifi{
+			Mode: "access-point", SSID: "home",
+			Peers: []device.WifiPeer{
+				{MAC: xenaMAC, Radio: device.Radio{Signal: -39}},
+				{MAC: laptopMAC, Radio: device.Radio{Signal: -55}},
+			},
+		}}},
+		// The access point hears both stations, and they are its
+		// neighbors for real.
+		Neighbors: []device.Neighbor{
+			{LocalPort: "wifi1-home", ChassisID: xenaMAC, PortID: xenaMAC, SystemName: "xena"},
+			{LocalPort: "wifi1-home", ChassisID: "a8:2b:dd:11:44:db", PortID: laptopMAC, SystemName: "tollan"},
+		},
+	}}
+	xena := topology.Device{ID: "xena", Info: &device.Info{
+		Hostname: "xena",
+		Interfaces: []device.Interface{{Name: "wifi0", MAC: xenaMAC, Wifi: &device.Wifi{
+			Mode: "station", SSID: "home", BSSID: apMAC, Radio: device.Radio{Signal: -41},
+		}}},
+		// xena hears the access point, and the laptop through it.
+		Neighbors: []device.Neighbor{
+			{LocalPort: "wifi0", ChassisID: apMAC, PortID: apMAC, SystemName: "jaffa"},
+			{LocalPort: "wifi0", ChassisID: "a8:2b:dd:11:44:db", PortID: laptopMAC, SystemName: "tollan"},
+		},
+	}}
+	g := topology.Build([]topology.Device{ap, xena})
+
+	if len(g.Nodes) != 3 || len(g.Links) != 2 {
+		t.Fatalf("got %d nodes and %d links, want 3 and 2: %+v", len(g.Nodes), len(g.Links), g.Links)
+	}
+	for _, l := range g.Links {
+		if l.A.Node == "xena" && l.B.Node != "jaffa" || l.B.Node == "xena" && l.A.Node != "jaffa" {
+			t.Errorf("xena is linked to something else than its access point: %+v", l)
+		}
+		if l.Wifi == nil || l.Wifi.SSID != "home" {
+			t.Errorf("link is not marked as wifi: %+v", l)
+		}
+		// The laptop is not managed, but the access point knows how
+		// well it hears it.
+		if l.B.Node != "xena" && l.A.Node != "xena" && (l.Wifi == nil || l.Wifi.A == nil || l.Wifi.A.Signal != -55) {
+			t.Errorf("link to the laptop has no signal: %+v", l.Wifi)
+		}
+	}
+
+	// With the access point not managed, a station that hears several
+	// devices cannot tell which one is the access point, so none of
+	// them is drawn as its neighbor. The access point is still there,
+	// known by its BSSID.
+	g = topology.Build([]topology.Device{xena})
+	if len(g.Nodes) != 2 || len(g.Links) != 1 || g.Links[0].Wifi == nil || g.Nodes[1].Label != "home" {
+		t.Fatalf("station alone: %+v %+v", g.Nodes, g.Links)
+	}
+}
+
 // A VLAN that only one end has does not pass the link and is flagged.
 func TestLinkVLANMismatch(t *testing.T) {
 	sw := func(name, peer string, vlans ...device.PortVLAN) topology.Device {
