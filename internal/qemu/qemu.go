@@ -322,6 +322,12 @@ func (l *Lab) provision(ctx context.Context, vm *VM, bits int) error {
 		}
 		time.Sleep(3 * time.Second)
 	}
+	// Saved, so the address is still there after a restart, such as
+	// the one an upgrade does.
+	c.send("copy running-config startup-config; echo saved=$?=\r")
+	if err := c.expect("saved=0=", "", 30*time.Second); err != nil {
+		return fmt.Errorf("saving the management address: %w", err)
+	}
 	c.send("exit\r")
 
 	hc := &http.Client{
@@ -455,13 +461,25 @@ func (c *console) expect(want, poke string, timeout time.Duration) error {
 	}
 }
 
-// image is an Infix build that can be booted. Infix has had two
-// layouts. The older one is a kernel and a squashfs that is loaded as a
-// RAM disk, with configuration on a separate disk labelled cfg. The
-// newer one is a disk image with a verified root filesystem that all
-// VMs share read only, with configuration on a small LVM disk.
+// image is an Infix build that can be booted. There are three ways,
+// tried in this order.
+//
+// A current build has a whole disk image, booted through UEFI like
+// real hardware. Each VM gets a copy on write overlay of it. This is
+// the only way where the VM has slots to install software into, so the
+// only one where an upgrade can be tried.
+//
+// Without UEFI firmware on the host, a current build is booted from
+// its kernel with a verified root filesystem that all VMs share read
+// only, and configuration on a small LVM disk.
+//
+// An older release is a kernel and a squashfs that is loaded as a RAM
+// disk, with configuration on a separate disk labelled cfg.
 type image struct {
 	kernel string
+
+	// Whole disk through UEFI.
+	disk, ovmfCode, ovmfVars string
 
 	// Older layout.
 	squashfs string
@@ -474,6 +492,12 @@ type image struct {
 
 func findImage(dir string) (*image, error) {
 	img := &image{kernel: filepath.Join(dir, "bzImage")}
+	disk := filepath.Join(dir, "infix-x86_64.disk")
+	code, vars := "/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"
+	if exists(disk) && exists(code) && exists(vars) {
+		img.disk, img.ovmfCode, img.ovmfVars = disk, code, vars
+		return img, nil
+	}
 	if _, err := os.Stat(img.kernel); err != nil {
 		return nil, fmt.Errorf("no Infix image in %s: %w", dir, err)
 	}
@@ -502,6 +526,30 @@ func findImage(dir string) (*image, error) {
 // arguments that boot it. They follow what Infix's own run.sh does for
 // each layout.
 func (img *image) boot(dir, name, memory string) ([]string, error) {
+	if img.disk != "" {
+		// The firmware keeps its settings in a file of its own.
+		vars := filepath.Join(dir, name+".vars.fd")
+		raw, err := os.ReadFile(img.ovmfVars)
+		if err == nil {
+			err = os.WriteFile(vars, raw, 0o600)
+		}
+		if err != nil {
+			return nil, err
+		}
+		disk := filepath.Join(dir, name+".qcow2")
+		out, err := exec.Command("qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw",
+			"-o", "backing_file="+img.disk, disk, "8G").CombinedOutput()
+		if err != nil {
+			return nil, fmt.Errorf("qemu-img: %v: %s", err, out)
+		}
+		return []string{
+			"-M", "q35,smm=on,accel=kvm:tcg", "-cpu", "max", "-m", memory,
+			"-drive", "if=pflash,unit=0,format=raw,readonly=on,file=" + img.ovmfCode,
+			"-drive", "if=pflash,unit=1,format=raw,file=" + vars,
+			"-drive", "id=disk-sys,if=none,format=qcow2,file=" + disk,
+			"-device", "virtio-blk-pci,drive=disk-sys",
+		}, nil
+	}
 	if img.ddi != "" {
 		disk := filepath.Join(dir, name+".qcow2")
 		out, err := exec.Command("qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw",
@@ -540,6 +588,11 @@ func (img *image) boot(dir, name, memory string) ([]string, error) {
 		"-append", fmt.Sprintf("console=ttyS0,115200 root=/dev/ram0 ramdisk_size=%d quiet", img.ramdisk),
 		"-drive", "file=" + disk + ",if=virtio,format=raw",
 	}, nil
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // rootHash gives the dm-verity root hash of a disk image. Infix stores
