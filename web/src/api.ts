@@ -2,6 +2,7 @@ export interface Interface {
   name: string;
   type: string;
   operStatus: string;
+  adminStatus?: string;
   mac?: string;
   bridge?: string;
   speed?: number; // Mbit/s
@@ -111,6 +112,28 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const getTopology = () => call<Topology>("GET", "/api/topology");
+export interface PortList {
+  id: string;
+  label: string;
+  ports: string[];
+}
+
+export interface PortResult {
+  id: string;
+  label: string;
+  disabled: string[];
+  skipped?: string[];
+  error?: string;
+  saved?: boolean;
+  saveError?: string;
+}
+
+// unusedPorts reads all devices again and lists their ports that are
+// switched on but have no link.
+export const unusedPorts = () => call<{ devices: PortList[] }>("POST", "/api/ports/unused", {});
+export const disablePorts = (ports: Record<string, string[]>, save: boolean) =>
+  call<{ results: PortResult[] }>("POST", "/api/ports/disable", { ports, save });
+
 export const getUpgrade = () => call<Upgrade>("GET", "/api/upgrade");
 
 // startUpgrade uploads the file and starts the upgrade. The form has

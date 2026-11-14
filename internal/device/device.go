@@ -40,8 +40,11 @@ type Interface struct {
 	Name       string `json:"name"`
 	Type       string `json:"type"`
 	OperStatus string `json:"operStatus"`
-	MAC        string `json:"mac,omitempty"`
-	Bridge     string `json:"bridge,omitempty"`
+	// AdminStatus is down for an interface that is switched off in
+	// config. Empty when the device does not say.
+	AdminStatus string `json:"adminStatus,omitempty"`
+	MAC         string `json:"mac,omitempty"`
+	Bridge      string `json:"bridge,omitempty"`
 	// Speed is in Mbit/s, zero when the device does not say.
 	Speed  int    `json:"speed,omitempty"`
 	Duplex string `json:"duplex,omitempty"`
@@ -217,6 +220,7 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 				Name       string `json:"name"`
 				Type       string `json:"type"`
 				OperStatus string `json:"oper-status"`
+				Admin      string `json:"admin-status"`
 				MAC        string `json:"phys-address"`
 				BridgePort struct {
 					Bridge string `json:"bridge"`
@@ -263,16 +267,17 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 	}
 	for _, i := range ifs.Interfaces.Interface {
 		out := Interface{
-			Name:       i.Name,
-			Type:       shortIdentity(i.Type),
-			OperStatus: i.OperStatus,
-			MAC:        NormMAC(i.MAC),
-			Bridge:     i.BridgePort.Bridge,
-			Duplex:     i.Ethernet.Duplex,
-			STP:        i.BridgePort.STP.CIST.State,
-			VLANs:      vlans[i.Name],
-			Wifi:       i.Wifi.wifi(),
-			Addresses:  append(i.IPv4.addresses(), i.IPv6.addresses()...),
+			Name:        i.Name,
+			Type:        shortIdentity(i.Type),
+			OperStatus:  i.OperStatus,
+			AdminStatus: i.Admin,
+			MAC:         NormMAC(i.MAC),
+			Bridge:      i.BridgePort.Bridge,
+			Duplex:      i.Ethernet.Duplex,
+			STP:         i.BridgePort.STP.CIST.State,
+			VLANs:       vlans[i.Name],
+			Wifi:        i.Wifi.wifi(),
+			Addresses:   append(i.IPv4.addresses(), i.IPv6.addresses()...),
 		}
 		if gbps, err := strconv.ParseFloat(i.Ethernet.Speed, 64); err == nil && gbps > 0 {
 			out.Speed = int(gbps*1000 + 0.5)

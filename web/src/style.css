@@ -81,6 +81,12 @@ tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
 #vlanbox input[type=number] { width: 90px; }
 #vlanbox input[type=checkbox] { width: auto; }
 #vlanbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+#unusedbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
+#unusedbox h2 { margin-bottom: 6px; }
+#unusedbox p { margin: 6px 0; }
+#unusedbox td { vertical-align: top; overflow-wrap: anywhere; }
+#unusedbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+#unusedbox input[type=checkbox] { width: auto; }
 #upgradebox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
 #upgradebox h2 { margin-bottom: 6px; }
 #upgradebox label { display: block; margin-top: 8px; color: var(--muted); }

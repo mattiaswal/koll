@@ -612,6 +612,111 @@ function renderNets(panel: HTMLElement) {
   panel.append(table);
 }
 
+// unused is the list of ports without link that the user is looking
+// at, or null when that box is closed.
+interface UnusedDraft {
+  list?: api.PortList[];
+  results?: api.PortResult[];
+  save: boolean;
+  busy?: boolean;
+  error?: string;
+}
+let unused: UnusedDraft | null = null;
+
+async function unusedCall(fn: () => Promise<void>) {
+  if (!unused) return;
+  unused.busy = true;
+  unused.error = undefined;
+  renderPanel();
+  try {
+    await fn();
+  } catch (e) {
+    if (unused) unused.error = e instanceof Error ? e.message : String(e);
+  }
+  if (unused) unused.busy = false;
+  renderPanel();
+}
+
+const findUnused = () =>
+  unusedCall(async () => {
+    unused!.results = undefined;
+    unused!.list = (await api.unusedPorts()).devices;
+  });
+
+function renderUnused() {
+  const u = unused!;
+  const box = el("div");
+  box.id = "unusedbox";
+  box.append(el("h2", "Disable unused ports"));
+  const close = el("button", "Close");
+  close.onclick = () => {
+    unused = null;
+    renderPanel();
+  };
+  if (u.error) box.append(el("p", u.error, "error"));
+  if (u.busy) box.append(el("p", "Working…", "hint"));
+
+  if (u.results) {
+    const n = u.results.reduce((sum, r) => sum + r.disabled.length, 0);
+    box.append(el("p", `${n} ${n === 1 ? "port" : "ports"} switched off.`));
+    const table = el("table");
+    for (const r of u.results) {
+      const tr = el("tr");
+      const what = el("td", r.disabled.join(" ") + (r.saved ? " (saved)" : ""));
+      if (r.error) what.append(el("div", r.error, "error"));
+      if (r.saveError) what.append(el("div", `Not saved to startup: ${r.saveError}`, "error"));
+      if (r.skipped?.length) what.append(el("div", `Left alone, link came up: ${r.skipped.join(" ")}`, "warn"));
+      tr.append(el("td", r.label), what);
+      table.append(tr);
+    }
+    const again = el("button", "Look again");
+    again.onclick = findUnused;
+    const row = el("div", undefined, "row");
+    row.append(again, close);
+    box.append(table, row);
+    return box;
+  }
+
+  const row = el("div", undefined, "row");
+  if (u.list) {
+    const n = u.list.reduce((sum, d) => sum + d.ports.length, 0);
+    if (n === 0) {
+      box.append(el("p", "Every port that is switched on has link. There is nothing to disable.", "hint"));
+    } else {
+      box.append(el("p", "These ports are switched on but have no link. A switched off port stays dark when something is plugged in, until it is enabled again on the device.", "hint"));
+      const table = el("table");
+      for (const d of u.list) {
+        const tr = el("tr");
+        tr.append(el("td", d.label), el("td", d.ports.join(" ")));
+        table.append(tr);
+      }
+      box.append(table);
+      const apply = el("button", `Disable ${n} ${n === 1 ? "port" : "ports"} on ${u.list.length} ${u.list.length === 1 ? "device" : "devices"}`);
+      apply.disabled = !!u.busy;
+      apply.onclick = () =>
+        unusedCall(async () => {
+          const ports = Object.fromEntries(u.list!.map((d) => [d.id, d.ports]));
+          u.results = (await api.disablePorts(ports, u.save)).results;
+          render(await api.getTopology());
+        });
+      const label = el("label");
+      const save = el("input");
+      save.type = "checkbox";
+      save.checked = u.save;
+      save.onchange = () => (u.save = save.checked);
+      label.append(save, " Save to startup");
+      row.append(apply, label);
+    }
+  }
+  row.append(close);
+  box.append(row);
+  return box;
+}
+$("#unused").addEventListener("click", () => {
+  unused = { save: false };
+  findUnused();
+});
+
 // The upgrade box is built once and kept, because a file picked in it
 // would be lost if the panel rebuilt it. Only the progress part is
 // redrawn.
@@ -822,6 +927,7 @@ function renderPanel() {
   const panel = $("#panel");
   panel.replaceChildren();
   $("#vlan").hidden = vlan !== null;
+  if (unused) panel.append(renderUnused());
   if (upgradeBox) panel.append(upgradeBox);
   if (vlan) panel.append(renderVlan());
   const link = topo.links.find((l) => linkKey(l) === selectedLink);
@@ -876,7 +982,7 @@ function renderPanel() {
     table.append(head);
     for (const p of i.interfaces) {
       const tr = el("tr");
-      tr.append(el("td", p.name), el("td", p.type), el("td", p.operStatus, p.operStatus === "up" ? "up" : "down"), el("td", (p.vlans ?? []).map((v) => v.vid + (v.tagged ? "t" : "u")).join(" ")), el("td", peer.get(p.name) ?? ""));
+      tr.append(el("td", p.name), el("td", p.type), el("td", p.adminStatus === "down" ? "disabled" : p.operStatus, p.operStatus === "up" ? "up" : "down"), el("td", (p.vlans ?? []).map((v) => v.vid + (v.tagged ? "t" : "u")).join(" ")), el("td", peer.get(p.name) ?? ""));
       if (vlan) {
         const td = el("td");
         // Any port can be an end, also one with a neighbor, since the

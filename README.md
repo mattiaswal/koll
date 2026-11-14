@@ -84,6 +84,18 @@ tree state, the VLANs it carries and for wifi the signal and rates. A
 link where the two ends disagree on the VLANs is drawn dashed in the
 warning colour.
 
+## Unused ports
+
+Disable unused ports in the top bar reads every device again and lists
+the Ethernet ports that are switched on but have no link. Nothing is
+changed until you press the button under the list. The devices are then
+read once more, and a port where the link came up in the meantime is
+left alone.
+
+A switched off port stays dark when something is plugged into it.
+There is no button to switch ports on again yet, that is done on the
+device.
+
 ## Upgrade
 
 Upgrade in the top bar installs new software on all devices of one

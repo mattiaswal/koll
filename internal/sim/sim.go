@@ -282,14 +282,20 @@ func (d *Device) oper(node string) (any, bool) {
 	case "ietf-interfaces:interfaces":
 		ifs := []obj{{"name": "lo", "type": "infix-if-type:loopback", "oper-status": "up"}}
 		for i, p := range d.Ports {
-			st := "down"
+			st, admin := "down", "up"
 			if _, ok := d.peers[p]; ok {
 				st = "up"
+			}
+			// A port that is switched off has no link, whatever is
+			// plugged into it.
+			if d.ifcfg[p]["enabled"] == false {
+				st, admin = "down", "down"
 			}
 			o := obj{
 				"name":         p,
 				"type":         "infix-if-type:ethernet",
 				"oper-status":  st,
+				"admin-status": admin,
 				"phys-address": d.portMAC(i + 1),
 			}
 			if w := d.wifi[p]; w != nil {
