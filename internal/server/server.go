@@ -49,6 +49,8 @@ func New(proj *project.Project, ui fs.FS) *Server {
 	s.mux.HandleFunc("PUT /api/layout", s.putLayout)
 	s.mux.HandleFunc("GET /api/console/{id}", s.console)
 	s.mux.HandleFunc("GET /api/backup", s.backup)
+	s.mux.HandleFunc("POST /api/address/plan", s.previewAddress)
+	s.mux.HandleFunc("POST /api/address/apply", s.applyAddress)
 	s.mux.HandleFunc("POST /api/ports/unused", s.listUnusedPorts)
 	s.mux.HandleFunc("POST /api/ports/disable", s.disablePorts)
 	s.mux.HandleFunc("GET /api/upgrade", s.getUpgrade)

@@ -614,6 +614,100 @@ function renderNets(panel: HTMLElement) {
   panel.append(table);
 }
 
+// addr is the address change the user is looking at, or null.
+interface AddrDraft {
+  req: api.AddressRequest;
+  plan?: api.AddressPlan;
+  done?: string;
+  save: boolean;
+  confirm: boolean;
+  busy?: boolean;
+  error?: string;
+}
+let addr: AddrDraft | null = null;
+
+// previewAddress asks what a change means. Nothing is written until
+// the user applies it.
+async function previewAddress(req: api.AddressRequest) {
+  addr = { req, save: false, confirm: false, busy: true };
+  renderPanel();
+  try {
+    addr.plan = await api.planAddress(req);
+  } catch (e) {
+    addr.error = e instanceof Error ? e.message : String(e);
+  }
+  addr.busy = false;
+  renderPanel();
+}
+
+function renderAddr() {
+  const a = addr!;
+  const box = el("div");
+  box.id = "addrbox";
+  box.append(el("h2", a.req.remove ? "Remove address" : "Add address"));
+  const close = el("button", "Close");
+  close.onclick = () => {
+    addr = null;
+    renderPanel();
+  };
+  if (a.busy) box.append(el("p", "Working…", "hint"));
+  if (a.error) box.append(el("p", a.error, "error"));
+  const row = el("div", undefined, "row");
+
+  if (a.done) {
+    box.append(el("p", a.done));
+  } else if (a.plan) {
+    const p = a.plan;
+    box.append(el("h3", p.label));
+    if (p.error) box.append(el("p", p.error, "error"));
+    else if (p.changes.length === 0) box.append(el("p", "Nothing to change, the address is there already.", "hint"));
+    else {
+      const ul = el("ul");
+      for (const c of p.changes) ul.append(el("li", c));
+      box.append(ul);
+    }
+    for (const w of p.warnings ?? []) box.append(el("p", w, "warn"));
+
+    if (!p.error && p.changes.length > 0) {
+      const apply = el("button", "Apply");
+      const ready = () => !a.busy && (!p.dangerous || a.confirm);
+      apply.disabled = !ready();
+      apply.onclick = async () => {
+        a.busy = true;
+        a.error = undefined;
+        renderPanel();
+        try {
+          const r = await api.applyAddress(a.req, a.save, a.confirm);
+          a.done = `${p.changes.join(", ")} on ${p.label}: done` + (r.saved ? ", saved to startup." : ".");
+          if (r.saveError) a.error = `Not saved to startup: ${r.saveError}`;
+          render(await api.getTopology());
+        } catch (e) {
+          a.error = e instanceof Error ? e.message : String(e);
+        }
+        a.busy = false;
+        renderPanel();
+      };
+      const check = (text: string, get: () => boolean, set: (v: boolean) => void) => {
+        const label = el("label");
+        const box = el("input");
+        box.type = "checkbox";
+        box.checked = get();
+        box.onchange = () => {
+          set(box.checked);
+          apply.disabled = !ready();
+        };
+        label.append(box, " " + text);
+        return label;
+      };
+      if (p.dangerous) box.append(check("I understand that this cuts the tool off from the device", () => a.confirm, (v) => (a.confirm = v)));
+      row.append(apply, check("Save to startup", () => a.save, (v) => (a.save = v)));
+    }
+  }
+  row.append(close);
+  box.append(row);
+  return box;
+}
+
 // unused is the list of ports without link that the user is looking
 // at, or null when that box is closed.
 interface UnusedDraft {
@@ -929,6 +1023,7 @@ function renderPanel() {
   const panel = $("#panel");
   panel.replaceChildren();
   $("#vlan").hidden = vlan !== null;
+  if (addr) panel.append(renderAddr());
   if (unused) panel.append(renderUnused());
   if (upgradeBox) panel.append(upgradeBox);
   if (vlan) panel.append(renderVlan());
@@ -968,10 +1063,44 @@ function renderPanel() {
       ["Software", i?.software && [i.software.version, i.software.compatible, i.software.booted && `running from ${i.software.booted}`].filter(Boolean).join(", ")],
     ]),
   );
-  const addrs = (i?.interfaces ?? []).flatMap((p) => (p.addresses ?? []).map((a) => [p.name, a] as [string, string]));
-  if (addrs.length) {
+  if (i) {
     panel.append(el("h3", "IP addresses"));
-    panel.append(facts(addrs));
+    const table = el("table");
+    for (const p of i.interfaces) {
+      for (const a of p.addresses ?? []) {
+        const tr = el("tr");
+        const td = el("td");
+        // Only an address that is set in the configuration can be
+        // removed. The rest is the device's own doing.
+        if (p.configured?.includes(a) && p.name !== "lo") {
+          const rm = el("button", "Remove");
+          rm.onclick = () => previewAddress({ node: node.id, port: p.name, address: a, remove: true });
+          td.append(rm);
+        }
+        tr.append(el("td", p.name), el("td", a), td);
+        table.append(tr);
+      }
+    }
+    if (table.children.length) panel.append(table);
+
+    // A bridge port cannot have an address, so it is not offered.
+    const form = el("form", undefined, "addrform");
+    const port = el("select");
+    for (const p of i.interfaces) {
+      if (p.bridge) continue;
+      const o = el("option", p.name);
+      o.value = p.name;
+      port.append(o);
+    }
+    const input = el("input");
+    input.placeholder = "Address, 10.0.0.5/24";
+    input.required = true;
+    form.append(port, input, el("button", "Add"));
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      previewAddress({ node: node.id, port: port.value, address: input.value.trim(), remove: false });
+    };
+    panel.append(form);
   }
   if (node.error) panel.append(el("p", node.error, "error"));
 

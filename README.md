@@ -72,6 +72,21 @@ device on the map lists its IPv4 addresses under its name. With nothing
 selected, the side panel lists all networks and who is on them. Click a
 network to mark its devices on the map.
 
+## IP addresses
+
+Select a device to see its addresses. Add one by picking the interface
+and typing the address with its prefix length, or press Remove next to
+one. Either way the tool first shows what will change and what is wrong
+with it, and writes nothing until you press Apply.
+
+It refuses an address that another device or interface already has, a
+second interface of the same device in the same network, the network
+and broadcast addresses, and an address on a bridge port. Only an
+address that is set in the configuration can be removed, not one the
+device got from DHCP or by itself. Removing the address the tool
+reaches the device on takes an extra tick in a box, since it cuts the
+tool off.
+
 ## Links
 
 Wired links come from LLDP. Wifi links come from the radio state: an

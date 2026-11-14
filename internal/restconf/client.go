@@ -275,7 +275,11 @@ func (c *Client) CopyDatastore(ctx context.Context, src, dst string) error {
 	return nil
 }
 
-// EscapeKey percent-encodes a list key for use in a path.
+// EscapeKey percent-encodes a list key for use in a path. A colon and a
+// comma mean something in a RESTCONF path, so they are encoded too,
+// which an IPv6 address as key needs.
 func EscapeKey(s string) string {
-	return url.PathEscape(s)
+	s = url.PathEscape(s)
+	s = strings.ReplaceAll(s, ":", "%3A")
+	return strings.ReplaceAll(s, ",", "%2C")
 }

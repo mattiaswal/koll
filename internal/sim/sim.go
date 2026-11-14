@@ -324,8 +324,10 @@ func (d *Device) oper(node string) (any, bool) {
 				}
 				o["infix-interfaces:bridge-port"] = port
 			}
+			// Like Infix, an address is only in use, and so only in
+			// operational state, while the port has link.
 			for _, fam := range []string{"ietf-ip:ipv4", "ietf-ip:ipv6"} {
-				if a, ok := d.ifcfg[p][fam]; ok {
+				if a, ok := d.ifcfg[p][fam]; ok && st == "up" {
 					o[fam] = a
 				}
 			}
@@ -480,7 +482,7 @@ func merge(dst, src obj) {
 }
 
 func listKey(o obj) string {
-	for _, k := range []string{"name", "vid"} {
+	for _, k := range []string{"name", "vid", "ip"} {
 		if v, ok := o[k]; ok {
 			return fmt.Sprint(v)
 		}
@@ -520,6 +522,13 @@ func (d *Device) patchInterfaces(body []byte) error {
 		bp, ok := c["infix-interfaces:bridge-port"].(obj)
 		if !ok {
 			continue
+		}
+		for _, fam := range []string{"ietf-ip:ipv4", "ietf-ip:ipv6"} {
+			if f, _ := c[fam].(obj); f != nil {
+				if a, _ := f["address"].([]any); len(a) > 0 {
+					return fmt.Errorf("%s: a bridge port cannot have an IP address", name)
+				}
+			}
 		}
 		br, _ := bp["bridge"].(string)
 		if t, _ := next[br]["type"].(string); !strings.HasSuffix(t, ":bridge") {
@@ -620,6 +629,25 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPut && r.URL.Path == "/restconf/ds/ietf-datastores:startup" && !d.NoNMDA:
 		d.startup, _ = io.ReadAll(r.Body)
 		w.WriteHeader(http.StatusNoContent)
+		return
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, ifPath+"/interface="):
+		// Only what the tool deletes: one address of one interface,
+		// .../interface=NAME/ietf-ip:ipv4/address=IP.
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, ifPath+"/interface="), "/")
+		if len(parts) != 3 || !strings.HasPrefix(parts[2], "address=") {
+			fail(w, http.StatusMethodNotAllowed, "operation-not-supported", "cannot delete that")
+			return
+		}
+		fam, _ := d.ifcfg[parts[0]][parts[1]].(obj)
+		list, _ := fam["address"].([]any)
+		for i, a := range list {
+			if a.(obj)["ip"] == strings.TrimPrefix(parts[2], "address=") {
+				fam["address"] = append(list[:i:i], list[i+1:]...)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		fail(w, http.StatusNotFound, "invalid-value", "no such address")
 		return
 	case r.Method != http.MethodGet:
 		fail(w, http.StatusMethodNotAllowed, "operation-not-supported", "read only")

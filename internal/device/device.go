@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,8 +57,37 @@ type Interface struct {
 	VLANs []PortVLAN `json:"vlans,omitempty"`
 	Wifi  *Wifi      `json:"wifi,omitempty"`
 	// Addresses is the IP addresses on the interface, each with its
-	// prefix length, such as 10.0.0.1/24.
+	// prefix length, such as 10.0.0.1/24. It is what the interface
+	// has now together with what is configured, since a configured
+	// address is not in use while the interface has no link.
 	Addresses []string `json:"addresses,omitempty"`
+	// Configured is the addresses that are set in running config, as
+	// opposed to ones the device got from DHCP or made up itself.
+	Configured []string `json:"configured,omitempty"`
+}
+
+// ConfiguredAddresses reads the addresses set in running config, by
+// interface name.
+func ConfiguredAddresses(ctx context.Context, c *restconf.Client) (map[string][]string, error) {
+	var cfg struct {
+		Interfaces struct {
+			Interface []struct {
+				Name string `json:"name"`
+				IPv4 ipOper `json:"ietf-ip:ipv4"`
+				IPv6 ipOper `json:"ietf-ip:ipv6"`
+			} `json:"interface"`
+		} `json:"ietf-interfaces:interfaces"`
+	}
+	if err := c.GetConfig(ctx, "ietf-interfaces:interfaces", &cfg); err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for _, i := range cfg.Interfaces.Interface {
+		if a := append(i.IPv4.addresses(), i.IPv6.addresses()...); len(a) > 0 {
+			out[i.Name] = a
+		}
+	}
+	return out, nil
 }
 
 type ipOper struct {
@@ -288,6 +318,18 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 	sort.Slice(info.Interfaces, func(a, b int) bool {
 		return natLess(info.Interfaces[a].Name, info.Interfaces[b].Name)
 	})
+	// Optional. Without it only the addresses in use are known.
+	if conf, err := ConfiguredAddresses(ctx, c); err == nil {
+		for n := range info.Interfaces {
+			i := &info.Interfaces[n]
+			i.Configured = conf[i.Name]
+			for _, a := range i.Configured {
+				if !slices.Contains(i.Addresses, a) {
+					i.Addresses = append(i.Addresses, a)
+				}
+			}
+		}
+	}
 
 	// Optional, and not worth failing the whole read for.
 	info.Software, _ = ReadSoftware(ctx, c)

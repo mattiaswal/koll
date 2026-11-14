@@ -81,6 +81,16 @@ tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
 #vlanbox input[type=number] { width: 90px; }
 #vlanbox input[type=checkbox] { width: auto; }
 #vlanbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+#addrbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
+#addrbox h2 { margin-bottom: 6px; }
+#addrbox ul { margin: 0 0 6px; padding-left: 18px; }
+#addrbox p { margin: 6px 0; }
+#addrbox label { display: block; margin-top: 6px; }
+#addrbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+#addrbox input[type=checkbox] { width: auto; }
+.addrform { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.addrform select { font: inherit; color: inherit; padding: 5px 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
+.addrform input { flex: 1; min-width: 120px; }
 #unusedbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
 #unusedbox h2 { margin-bottom: 6px; }
 #unusedbox p { margin: 6px 0; }

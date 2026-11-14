@@ -11,6 +11,7 @@ export interface Interface {
   vlans?: { vid: number; tagged: boolean }[];
   wifi?: { mode: string; ssid?: string; bssid?: string; peers?: unknown[] };
   addresses?: string[];
+  configured?: string[];
 }
 
 export interface Net {
@@ -113,6 +114,25 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const getTopology = () => call<Topology>("GET", "/api/topology");
+export interface AddressRequest {
+  node: string;
+  port: string;
+  address: string;
+  remove: boolean;
+}
+
+export interface AddressPlan {
+  label: string;
+  changes: string[];
+  warnings?: string[];
+  error?: string;
+  dangerous?: boolean;
+}
+
+export const planAddress = (r: AddressRequest) => call<AddressPlan>("POST", "/api/address/plan", r);
+export const applyAddress = (r: AddressRequest, save: boolean, confirm: boolean) =>
+  call<{ plan: AddressPlan; applied: boolean; saved?: boolean; saveError?: string }>("POST", "/api/address/apply", { ...r, save, confirm });
+
 export interface PortList {
   id: string;
   label: string;
