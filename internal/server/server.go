@@ -44,6 +44,7 @@ func New(proj *project.Project, ui fs.FS) *Server {
 	s.mux.HandleFunc("DELETE /api/devices/{id}", s.removeDevice)
 	s.mux.HandleFunc("PUT /api/layout", s.putLayout)
 	s.mux.HandleFunc("GET /api/console/{id}", s.console)
+	s.mux.HandleFunc("GET /api/backup", s.backup)
 	s.mux.HandleFunc("POST /api/vlan/route", s.routeVLAN)
 	s.mux.HandleFunc("POST /api/vlan/plan", s.planVLAN)
 	s.mux.HandleFunc("POST /api/vlan/apply", s.applyVLAN)

@@ -44,6 +44,7 @@ type Device struct {
 	mu      sync.Mutex
 	ifcfg   map[string]obj // running interface config by name
 	startup []byte         // last datastore written to startup
+	boot    []byte         // the config the device started with
 }
 
 type peer struct {
@@ -183,6 +184,7 @@ func (d *Device) wlanMAC() string { return d.portMAC(200) }
 
 func (n *Network) Start() {
 	for _, d := range n.Devices {
+		d.boot, _ = json.Marshal(obj{"ietf-interfaces:interfaces": obj{"interface": d.config()}})
 		d.srv = httptest.NewTLSServer(d)
 		if err := d.startSSH(); err != nil {
 			panic(err)
@@ -561,6 +563,14 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && !d.NoNMDA &&
 		(r.URL.Path == "/restconf/ds/ietf-datastores:running" || r.URL.Path == "/restconf/ds/ietf-datastores:running/ietf-interfaces:interfaces"):
 		json.NewEncoder(w).Encode(running())
+		return
+	case r.Method == http.MethodGet && r.URL.Path == "/restconf/ds/ietf-datastores:startup" && !d.NoNMDA:
+		// Startup is what was last saved, not what runs now.
+		if d.startup != nil {
+			w.Write(d.startup)
+		} else {
+			w.Write(d.boot)
+		}
 		return
 	case r.Method == http.MethodPut && r.URL.Path == "/restconf/ds/ietf-datastores:startup" && !d.NoNMDA:
 		d.startup, _ = io.ReadAll(r.Body)

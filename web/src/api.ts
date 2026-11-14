@@ -90,6 +90,22 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const getTopology = () => call<Topology>("GET", "/api/topology");
+// backup fetches the startup config of every device as one zip.
+export async function backup() {
+  const res = await fetch("/api/backup");
+  if (!res.ok) {
+    const msg = await res.json().then((j) => j.error, () => res.statusText);
+    throw new Error(msg);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "startup-config.zip";
+  return {
+    name,
+    zip: await res.blob(),
+    devices: Number(res.headers.get("X-Backup-Devices")),
+    failed: Number(res.headers.get("X-Backup-Failed")),
+  };
+}
+
 export const refresh = () => call<Topology>("POST", "/api/refresh");
 export const removeDevice = (id: string) => call<Topology>("DELETE", `/api/devices/${encodeURIComponent(id)}`);
 export const saveLayout = (pos: Record<string, Pos>) => call<void>("PUT", "/api/layout", pos);

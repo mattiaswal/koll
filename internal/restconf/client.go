@@ -251,6 +251,17 @@ func (c *Client) RPC(ctx context.Context, name string, input, output any) error 
 	return decode(data, output)
 }
 
+// Datastore reads a whole NMDA datastore, such as "startup", as the
+// device sends it. A device without RFC 8527 has no way to read
+// anything but running, and gives an error.
+func (c *Client) Datastore(ctx context.Context, name string) (json.RawMessage, error) {
+	data, err := c.do(ctx, http.MethodGet, "/ds/ietf-datastores:"+name, "", nil)
+	if IsNotFound(err) {
+		return nil, fmt.Errorf("the device has no %s datastore to read (no NMDA support)", name)
+	}
+	return data, err
+}
+
 // CopyDatastore replaces datastore dst with the contents of src. Both are
 // NMDA names such as "running" and "startup".
 func (c *Client) CopyDatastore(ctx context.Context, src, dst string) error {

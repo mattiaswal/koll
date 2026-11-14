@@ -743,6 +743,28 @@ $<HTMLFormElement>("#add").addEventListener("submit", (e) => {
   ).then(() => (form.elements.namedItem("address") as HTMLInputElement).value = "");
 });
 $("#refresh").addEventListener("click", () => run(api.refresh));
+$<HTMLButtonElement>("#backup").addEventListener("click", async (e) => {
+  const btn = e.currentTarget as HTMLButtonElement;
+  const s = $("#status");
+  btn.disabled = true;
+  s.className = "";
+  s.textContent = "Reading startup config from every device…";
+  try {
+    const b = await api.backup();
+    const a = el("a");
+    a.href = URL.createObjectURL(b.zip);
+    a.download = b.name;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    const ok = b.devices - b.failed;
+    s.textContent = `Backed up ${ok} of ${b.devices} devices to ${b.name}` + (b.failed ? ". The failures are listed in backup.txt in the zip." : "");
+    if (b.failed) s.className = "error";
+  } catch (err) {
+    showError(err);
+  } finally {
+    btn.disabled = false;
+  }
+});
 $("#vlan").addEventListener("click", () => {
   vlan = { vid: "", save: false };
   renderPanel();

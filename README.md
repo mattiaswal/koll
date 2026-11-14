@@ -77,6 +77,17 @@ tree state, the VLANs it carries and for wifi the signal and rates. A
 link where the two ends disagree on the VLANs is drawn dashed in the
 warning colour.
 
+## Backup
+
+Backup in the top bar reads the startup config of every device and
+downloads them as one zip, a JSON file per device named after its
+hostname. The files are indented so two backups can be compared with
+diff. A device that cannot be read does not stop the others. It is
+listed in `backup.txt` in the zip.
+
+The files hold what the device holds: password hashes and, depending on
+the device, private keys. Store the zip accordingly.
+
 ## Console
 
 Select a device and press Console to get a terminal on it under the
