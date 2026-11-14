@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -32,6 +33,11 @@ type Device struct {
 	NoNMDA bool
 	// Password overrides Pass for this device.
 	Password string
+	// FailInstall makes an installation end with this error.
+	FailInstall string
+	// FailBoot makes the device come back on its old software after
+	// a restart.
+	FailBoot bool
 	// Modules overrides the YANG module list.
 	Modules []string
 
@@ -43,8 +49,9 @@ type Device struct {
 
 	mu      sync.Mutex
 	ifcfg   map[string]obj // running interface config by name
-	startup []byte         // last datastore written to startup
-	boot    []byte         // the config the device started with
+	sw      *software
+	startup []byte // last datastore written to startup
+	boot    []byte // the config the device started with
 }
 
 type peer struct {
@@ -64,7 +71,7 @@ func New() *Network { return &Network{} }
 
 // Add creates a device with ports e1..eN.
 func (n *Network) Add(name string, ports int) *Device {
-	d := &Device{Name: name, index: len(n.Devices) + 1, peers: map[string]peer{}, wifi: map[string]*radio{}}
+	d := &Device{Name: name, index: len(n.Devices) + 1, peers: map[string]peer{}, wifi: map[string]*radio{}, sw: newSoftware()}
 	for i := 1; i <= ports; i++ {
 		d.Ports = append(d.Ports, fmt.Sprintf("e%d", i))
 	}
@@ -254,6 +261,9 @@ func (d *Device) oper(node string) (any, bool) {
 	}
 
 	switch node {
+	case "ietf-system:system-state":
+		return d.softwareState(), true
+
 	case "ietf-system:system":
 		return obj{"hostname": d.Name}, true
 
@@ -530,6 +540,35 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+
+	if time.Now().Before(d.sw.downUntil) {
+		// Restarting. A real device would not answer at all.
+		fail(w, http.StatusServiceUnavailable, "operation-failed", "restarting")
+		return
+	}
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/infix-system:install-bundle":
+		var in struct {
+			Input struct {
+				URL string `json:"url"`
+			} `json:"infix-system:input"`
+		}
+		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Input.URL == "" {
+			fail(w, http.StatusBadRequest, "invalid-value", "url is required")
+			return
+		}
+		if d.sw.operation != "idle" {
+			fail(w, http.StatusConflict, "in-use", "an installation is in progress")
+			return
+		}
+		go d.install(in.Input.URL)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/ietf-system:system-restart":
+		d.restart()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 
 	const ifPath = "/restconf/data/ietf-interfaces:interfaces"
 	running := func() obj { return obj{"ietf-interfaces:interfaces": obj{"interface": d.config()}} }

@@ -81,6 +81,20 @@ tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
 #vlanbox input[type=number] { width: 90px; }
 #vlanbox input[type=checkbox] { width: auto; }
 #vlanbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+#upgradebox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
+#upgradebox h2 { margin-bottom: 6px; }
+#upgradebox label { display: block; margin-top: 8px; color: var(--muted); }
+#upgradebox select, #upgradebox input[type=file] {
+  display: block; width: 100%; margin-top: 2px; font: inherit; color: var(--text);
+  padding: 5px 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 5px;
+}
+#upgradebox .row { display: flex; gap: 6px 10px; margin-top: 10px; }
+#upgradebox p { margin: 6px 0; }
+#upgradebox td { vertical-align: top; }
+#upgradebox progress { width: 100%; height: 6px; display: block; margin-top: 3px; }
+.state-done { color: var(--ok); }
+.state-failed { color: var(--bad); }
+.state-skipped, .state-waiting { color: var(--muted); }
 .hint { color: var(--muted); }
 .warn { color: var(--warn); overflow-wrap: anywhere; }
 td button { padding: 1px 7px; }

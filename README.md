@@ -31,10 +31,17 @@ It needs:
 
 - `qemu-system-x86_64` with `qemu-img`, and KVM.
 - An Infix x86_64 image. `INFIX_IMAGE` says where, the default is
-  `~/src/github.com/kernelkit/infix/output-x86/images`. Both layouts
-  work: a current build with `bzImage`, `infix-x86_64.raw` and
-  `lvm-stub.disk`, or an older release with `bzImage` and
-  `rootfs.squashfs`, which also needs `mkfs.ext4`.
+  `~/src/github.com/kernelkit/infix/output-x86/images`.
+  - A current build with `infix-x86_64.disk` is booted from that disk
+    through UEFI, like real hardware. This needs the OVMF firmware in
+    `/usr/share/OVMF`. It is the only way the machines have slots to
+    install software into, so the only one where Upgrade can be tried.
+    The `infix-x86_64.pkg` next to the disk image is a file to try it
+    with.
+  - Without OVMF, a current build is booted from `bzImage` and
+    `infix-x86_64.raw`.
+  - An older release with `bzImage` and `rootfs.squashfs` also works,
+    and needs `mkfs.ext4`.
 - A host bridge with an IPv4 /24 address that QEMU's bridge helper may
   use, see `/etc/qemu/bridge.conf`. The default is libvirt's `virbr0`,
   set `QEMU_BRIDGE` for another. Each machine gets a management port
@@ -43,8 +50,8 @@ It needs:
 
 The ports between the machines are QEMU UDP sockets on 127.0.0.1 from
 port 21000, so nothing needs root. A factory fresh Infix has no IPv4
-address, so each machine gets its management address set through its
-serial console at boot. Only one such network can run at a time.
+address, so each machine gets its management address set and saved
+through its serial console at boot. Only one such network can run at a time.
 
 Only the first machine is added to the project. The rest are found by
 following LLDP from it, which takes up to half a minute after boot.
@@ -76,6 +83,27 @@ Click a link to see what each end reports: link state, speed, spanning
 tree state, the VLANs it carries and for wifi the signal and rates. A
 link where the two ends disagree on the VLANs is drawn dashed in the
 warning colour.
+
+## Upgrade
+
+Upgrade in the top bar installs new software on all devices of one
+type. Pick the type, the software file and a canary. Devices are of the
+same type when they report the same software compatibility, such as
+`infix-x86_64`, which is what decides whether a file fits.
+
+The canary goes through the whole upgrade alone first: it installs the
+file, restarts, and has to come back running the new software. If it
+does not, the upgrade stops and no other device is touched. If it does,
+the others install the file, four at a time, and then restart together
+to keep the outage short. One of them failing does not hold back the
+rest.
+
+The devices fetch the file themselves over HTTP, from this machine on
+the address that faces them, on a port opened for the upgrade and
+under a path that cannot be guessed. A firewall on this machine has to
+let them in. The tool cannot tell what version a file holds, so it
+judges an upgrade by the device starting from the slot that was
+written.
 
 ## Backup
 

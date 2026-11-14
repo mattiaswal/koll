@@ -32,6 +32,8 @@ type Info struct {
 	Modules    int         `json:"modules"`
 	Interfaces []Interface `json:"interfaces"`
 	Neighbors  []Neighbor  `json:"neighbors"`
+	// Software is nil for a device that does not report it.
+	Software *Software `json:"software,omitempty"`
 }
 
 type Interface struct {
@@ -281,6 +283,9 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 	sort.Slice(info.Interfaces, func(a, b int) bool {
 		return natLess(info.Interfaces[a].Name, info.Interfaces[b].Name)
 	})
+
+	// Optional, and not worth failing the whole read for.
+	info.Software, _ = ReadSoftware(ctx, c)
 
 	if mods["ietf-hardware"] {
 		var hw struct {

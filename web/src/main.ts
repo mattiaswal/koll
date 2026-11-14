@@ -575,6 +575,168 @@ function renderNets(panel: HTMLElement) {
   panel.append(table);
 }
 
+// The upgrade box is built once and kept, because a file picked in it
+// would be lost if the panel rebuilt it. Only the progress part is
+// redrawn.
+let upgradeBox: HTMLElement | null = null;
+let upgradeJob: api.Upgrade = { state: "idle", devices: [] };
+let upgradeTimer: number | undefined;
+
+const upgradeRunning = () => !["idle", "done", "failed"].includes(upgradeJob.state);
+
+// softwareTypes is the device types that can be upgraded, with the
+// devices of each.
+function softwareTypes() {
+  const out = new Map<string, api.Node[]>();
+  for (const n of topo.nodes) {
+    const t = n.info?.software?.compatible;
+    if (!n.managed || !t) continue;
+    out.set(t, [...(out.get(t) ?? []), n]);
+  }
+  return out;
+}
+
+function openUpgrade() {
+  const box = el("div");
+  box.id = "upgradebox";
+  box.append(el("h2", "Upgrade"));
+
+  const form = el("form");
+  const type = el("select");
+  type.name = "type";
+  const canary = el("select");
+  canary.name = "canary";
+  const file = el("input");
+  file.type = "file";
+  file.name = "file";
+  file.required = true;
+
+  const types = softwareTypes();
+  for (const [t, nodes] of types) {
+    const o = el("option", `${t} (${nodes.length} ${nodes.length === 1 ? "device" : "devices"})`);
+    o.value = t;
+    type.append(o);
+  }
+  const fillCanary = () => {
+    canary.replaceChildren();
+    const none = el("option", "No canary, upgrade all at once");
+    none.value = "";
+    canary.append(none);
+    for (const n of types.get(type.value) ?? []) {
+      const o = el("option", n.label + (n.info?.software?.version ? ` (runs ${n.info.software.version})` : ""));
+      o.value = n.id;
+      canary.append(o);
+    }
+    // Default to a canary. The first device is as good a pick as any.
+    if (canary.options.length > 2) canary.selectedIndex = 1;
+  };
+  type.onchange = fillCanary;
+  fillCanary();
+
+  const wrap = (text: string, input: HTMLElement) => {
+    const l = el("label", text);
+    l.append(input);
+    return l;
+  };
+  const start = el("button", "Upload and upgrade");
+  const close = el("button", "Close");
+  close.type = "button";
+  close.onclick = () => {
+    upgradeBox = null;
+    renderPanel();
+  };
+  const row = el("div", undefined, "row");
+  row.append(start, close);
+  const note = el("p", "The canary is upgraded and restarted first. The others are only touched if it comes back on the new software. They then install together and restart together.", "hint");
+  const error = el("p", undefined, "error");
+  form.append(wrap("Type of device", type), wrap("Software file", file), wrap("Canary", canary), note, row, error);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const nodes = types.get(type.value) ?? [];
+    const who = canary.value ? `${nodes.length} devices, ${nodeLabel(canary.value)} first` : `all ${nodes.length} devices at once, with no canary`;
+    if (!confirm(`Install ${file.files?.[0]?.name} on ${who}? Each device restarts.`)) return;
+    error.textContent = "";
+    start.disabled = true;
+    start.textContent = "Uploading…";
+    try {
+      upgradeJob = await api.startUpgrade(new FormData(form));
+      watchUpgrade();
+    } catch (err) {
+      error.textContent = err instanceof Error ? err.message : String(err);
+    }
+    start.textContent = "Upload and upgrade";
+    drawUpgrade();
+  };
+  if (types.size === 0) form.replaceChildren(el("p", "No device reports what software it takes, so there is nothing to upgrade.", "hint"), row);
+
+  const progress = el("div");
+  progress.id = "upgrade-progress";
+  box.append(form, progress);
+  upgradeBox = box;
+  renderPanel();
+  api.getUpgrade().then((u) => {
+    upgradeJob = u;
+    drawUpgrade();
+    if (upgradeRunning()) watchUpgrade();
+  }, showError);
+}
+
+// watchUpgrade follows a running upgrade until it ends, then reads the
+// network again, since the devices run something else now.
+function watchUpgrade() {
+  clearInterval(upgradeTimer);
+  upgradeTimer = setInterval(async () => {
+    try {
+      upgradeJob = await api.getUpgrade();
+    } catch {
+      return; // the next round may do better
+    }
+    drawUpgrade();
+    if (!upgradeRunning()) {
+      clearInterval(upgradeTimer);
+      run(api.getTopology);
+    }
+  }, 1500);
+}
+
+function drawUpgrade() {
+  if (!upgradeBox) return;
+  const running = upgradeRunning();
+  upgradeBox.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement>("form button[type=submit], form button:not([type]), form select, form input").forEach((x) => (x.disabled = running));
+  const out = upgradeBox.querySelector("#upgrade-progress")!;
+  out.replaceChildren();
+  const u = upgradeJob;
+  if (u.state === "idle") return;
+
+  const title: Record<string, string> = {
+    canary: "Upgrading the canary",
+    installing: "Installing",
+    restarting: "Restarting",
+    done: "Upgrade done",
+    failed: "Upgrade failed",
+  };
+  out.append(el("h3", `${title[u.state] ?? u.state}: ${u.file} on ${u.type}`));
+  if (u.error) out.append(el("p", u.error, "error"));
+  const table = el("table");
+  for (const d of u.devices) {
+    const tr = el("tr");
+    const what = el("td");
+    what.append(el("span", d.state + (d.state === "installing" && d.percent ? ` ${d.percent}%` : ""), `state-${d.state}`));
+    if (d.state === "installing") {
+      const bar = el("progress");
+      bar.max = 100;
+      bar.value = d.percent ?? 0;
+      what.append(bar);
+    }
+    const detail = d.error ?? (d.state === "done" ? [d.from, d.to].filter(Boolean).join(" to ") : d.message);
+    if (detail) what.append(el("div", detail, d.error ? "error" : "hint"));
+    tr.append(el("td", d.label + (d.canary ? " (canary)" : "")), what);
+    table.append(tr);
+  }
+  out.append(table);
+}
+$("#upgrade").addEventListener("click", openUpgrade);
+
 // closeConsole ends the open console, if there is one.
 let closeConsole: (() => void) | null = null;
 
@@ -623,6 +785,7 @@ function renderPanel() {
   const panel = $("#panel");
   panel.replaceChildren();
   $("#vlan").hidden = vlan !== null;
+  if (upgradeBox) panel.append(upgradeBox);
   if (vlan) panel.append(renderVlan());
   const link = topo.links.find((l) => linkKey(l) === selectedLink);
   if (link) renderLink(panel, link);
@@ -657,6 +820,7 @@ function renderPanel() {
       ["Serial", i?.serial],
       ["MAC", i?.chassisMac],
       ["Driver", i && `${i.driver} (${i.modules} YANG modules)`],
+      ["Software", i?.software && [i.software.version, i.software.compatible, i.software.booted && `running from ${i.software.booted}`].filter(Boolean).join(", ")],
     ]),
   );
   const addrs = (i?.interfaces ?? []).flatMap((p) => (p.addresses ?? []).map((a) => [p.name, a] as [string, string]));

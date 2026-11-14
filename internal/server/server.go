@@ -30,14 +30,18 @@ type Server struct {
 	// SSHAddr gives the SSH address for a device address. The default
 	// is the same host on port 22.
 	SSHAddr func(address string) string
+	// LocalAddr gives the address of this machine that a device can
+	// reach it on, for the device to fetch an upgrade file from.
+	LocalAddr func(address string) (string, error)
 
-	mu     sync.Mutex
-	probes map[string]probe
+	mu      sync.Mutex
+	probes  map[string]probe
+	upgrade *Upgrade // the latest upgrade, running or finished
 }
 
 // New returns the API handler. ui is the built web frontend.
 func New(proj *project.Project, ui fs.FS) *Server {
-	s := &Server{proj: proj, mux: http.NewServeMux(), probes: map[string]probe{}, SSHAddr: sshAddr}
+	s := &Server{proj: proj, mux: http.NewServeMux(), probes: map[string]probe{}, SSHAddr: sshAddr, LocalAddr: localAddr}
 	s.mux.HandleFunc("GET /api/topology", s.getTopology)
 	s.mux.HandleFunc("POST /api/refresh", s.refresh)
 	s.mux.HandleFunc("POST /api/devices", s.addDevice)
@@ -45,6 +49,8 @@ func New(proj *project.Project, ui fs.FS) *Server {
 	s.mux.HandleFunc("PUT /api/layout", s.putLayout)
 	s.mux.HandleFunc("GET /api/console/{id}", s.console)
 	s.mux.HandleFunc("GET /api/backup", s.backup)
+	s.mux.HandleFunc("GET /api/upgrade", s.getUpgrade)
+	s.mux.HandleFunc("POST /api/upgrade", s.startUpgrade)
 	s.mux.HandleFunc("POST /api/vlan/route", s.routeVLAN)
 	s.mux.HandleFunc("POST /api/vlan/plan", s.planVLAN)
 	s.mux.HandleFunc("POST /api/vlan/apply", s.applyVLAN)

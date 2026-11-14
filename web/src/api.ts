@@ -34,6 +34,27 @@ export interface Info {
   driver: string;
   modules: number;
   interfaces: Interface[];
+  software?: { compatible: string; booted?: string; version?: string };
+}
+
+export interface UpgradeDevice {
+  id: string;
+  label: string;
+  canary?: boolean;
+  state: "waiting" | "installing" | "installed" | "restarting" | "done" | "failed" | "skipped";
+  percent?: number;
+  message?: string;
+  error?: string;
+  from?: string;
+  to?: string;
+}
+
+export interface Upgrade {
+  state: "idle" | "canary" | "installing" | "restarting" | "done" | "failed";
+  type?: string;
+  file?: string;
+  error?: string;
+  devices: UpgradeDevice[];
 }
 
 export interface Node {
@@ -90,6 +111,19 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const getTopology = () => call<Topology>("GET", "/api/topology");
+export const getUpgrade = () => call<Upgrade>("GET", "/api/upgrade");
+
+// startUpgrade uploads the file and starts the upgrade. The form has
+// the fields type, canary and file.
+export async function startUpgrade(form: FormData): Promise<Upgrade> {
+  const res = await fetch("/api/upgrade", { method: "POST", body: form });
+  if (!res.ok) {
+    const msg = await res.json().then((j) => j.error, () => res.statusText);
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
 // backup fetches the startup config of every device as one zip.
 export async function backup() {
   const res = await fetch("/api/backup");
