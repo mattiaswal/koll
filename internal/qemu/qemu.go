@@ -12,7 +12,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -114,21 +116,12 @@ type Lab struct {
 // them.
 func Start(ctx context.Context, cfg Config) (*Lab, error) {
 	cfg.defaults()
-	kernel, rootfs := filepath.Join(cfg.Image, "bzImage"), filepath.Join(cfg.Image, "rootfs.squashfs")
-	st, err := os.Stat(rootfs)
-	if err != nil {
-		return nil, fmt.Errorf("no Infix image in %s: %w", cfg.Image, err)
-	}
-	if _, err := os.Stat(kernel); err != nil {
-		return nil, fmt.Errorf("no Infix image in %s: %w", cfg.Image, err)
-	}
-	ramdisk := (st.Size() + 1023) / 1024
-
-	prefix, bits, err := bridgeNet(cfg.Bridge)
+	img, err := findImage(cfg.Image)
 	if err != nil {
 		return nil, err
 	}
-	mkfs, err := findTool("mkfs.ext4")
+
+	prefix, bits, err := bridgeNet(cfg.Bridge)
 	if err != nil {
 		return nil, err
 	}
@@ -167,38 +160,26 @@ func Start(ctx context.Context, cfg Config) (*Lab, error) {
 		vm.Address = fmt.Sprintf("%s%d", prefix, cfg.FirstHost+i)
 		lab.VMs = append(lab.VMs, vm)
 
-		// A disk labelled cfg is where Infix keeps its configuration.
-		disk := filepath.Join(dir, name+".cfg")
-		if err := os.WriteFile(disk, nil, 0o600); err == nil {
-			err = os.Truncate(disk, 16<<20)
-		}
+		boot, err := img.boot(dir, name, cfg.Memory)
 		if err != nil {
 			lab.Close()
 			return nil, err
-		}
-		if out, err := exec.Command(mkfs, "-q", "-F", "-L", "cfg", disk).CombinedOutput(); err != nil {
-			lab.Close()
-			return nil, fmt.Errorf("mkfs.ext4: %v: %s", err, out)
 		}
 
 		// The mactab names the interfaces in the guest by MAC address.
 		var mactab bytes.Buffer
 		mac := func(port int) string { return fmt.Sprintf("02:c0:f1:%02x:00:%02x", vm.index, port) }
 		fmt.Fprintf(&mactab, "mgmt\t%s\n", mac(0x80))
-		args := []string{
-			"-M", "pc,accel=kvm:tcg", "-cpu", "max", "-nodefaults", "-m", cfg.Memory,
-			"-kernel", kernel, "-initrd", rootfs,
-			"-append", fmt.Sprintf("console=ttyS0,115200 root=/dev/ram0 ramdisk_size=%d quiet", ramdisk),
-			"-display", "none",
-			"-serial", "unix:" + filepath.Join(dir, name+".console") + ",server=on,wait=off",
-			"-monitor", "unix:" + filepath.Join(dir, name+".monitor") + ",server=on,wait=off",
-			"-drive", "file=" + disk + ",if=virtio,format=raw",
-			"-fw_cfg", "name=opt/mactab,file=" + filepath.Join(dir, name+".mactab"),
-			"-fw_cfg", "name=opt/hostname,string=" + name,
+		args := append(boot,
+			"-nodefaults", "-display", "none",
+			"-serial", "unix:"+filepath.Join(dir, name+".console")+",server=on,wait=off",
+			"-monitor", "unix:"+filepath.Join(dir, name+".monitor")+",server=on,wait=off",
+			"-fw_cfg", "name=opt/mactab,file="+filepath.Join(dir, name+".mactab"),
+			"-fw_cfg", "name=opt/hostname,string="+name,
 			"-device", "i6300esb", "-rtc", "base=utc,clock=host",
-			"-netdev", "bridge,id=mgmt,br=" + cfg.Bridge,
-			"-device", "virtio-net-pci,id=mgmt,netdev=mgmt,mac=" + mac(0x80),
-		}
+			"-netdev", "bridge,id=mgmt,br="+cfg.Bridge,
+			"-device", "virtio-net-pci,id=mgmt,netdev=mgmt,mac="+mac(0x80),
+		)
 		for p := 1; p <= ports; p++ {
 			port := fmt.Sprintf("e%d", p)
 			fmt.Fprintf(&mactab, "%s\t%s\n", port, mac(p))
@@ -214,7 +195,7 @@ func Start(ctx context.Context, cfg Config) (*Lab, error) {
 			return nil, err
 		}
 
-		logf, err := os.Create(filepath.Join(dir, name+".log"))
+		logf, err := os.Create(filepath.Join(dir, name+".qemu.log"))
 		if err != nil {
 			lab.Close()
 			return nil, err
@@ -244,7 +225,7 @@ func Start(ctx context.Context, cfg Config) (*Lab, error) {
 		go func() {
 			defer wg.Done()
 			if err := lab.provision(ctx, vm, bits); err != nil {
-				errs[i] = fmt.Errorf("%s: %w (see %s)", vm.Name, err, filepath.Join(dir, vm.Name+".log"))
+				errs[i] = fmt.Errorf("%s: %w (see %s)", vm.Name, err, filepath.Join(dir, vm.Name+"*.log"))
 				return
 			}
 			log.Printf("qemu: %s is up at %s", vm.Name, vm.Address)
@@ -299,7 +280,13 @@ func (l *Lab) provision(ctx context.Context, vm *VM, bits int) error {
 		return fmt.Errorf("console: %w", err)
 	}
 	defer con.Close()
-	c := &console{conn: con, rd: bufio.NewReader(con)}
+	c := &console{conn: con, rd: bufio.NewReader(con), fatal: "Kernel panic"}
+	// What the VM prints is kept, to have something to read when it
+	// does not come up.
+	if f, err := os.Create(filepath.Join(l.dir, vm.Name+".log")); err == nil {
+		defer f.Close()
+		c.log = f
+	}
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -420,6 +407,9 @@ type console struct {
 	conn net.Conn
 	rd   *bufio.Reader
 	seen []byte
+	log  io.Writer
+	// fatal is output that means there is no point in waiting on.
+	fatal string
 }
 
 func (c *console) send(s string) {
@@ -446,6 +436,13 @@ func (c *console) expect(want, poke string, timeout time.Duration) error {
 		c.conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 		n, err := c.rd.Read(buf)
 		c.seen = append(c.seen, buf[:n]...)
+		if c.log != nil {
+			c.log.Write(buf[:n])
+		}
+		if i := bytes.Index(c.seen, []byte(c.fatal)); c.fatal != "" && i >= 0 {
+			line, _, _ := bytes.Cut(c.seen[i:], []byte("\n"))
+			return fmt.Errorf("%s", bytes.TrimSpace(line))
+		}
 		if err != nil {
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
 				if poke != "" {
@@ -456,6 +453,128 @@ func (c *console) expect(want, poke string, timeout time.Duration) error {
 			return err
 		}
 	}
+}
+
+// image is an Infix build that can be booted. Infix has had two
+// layouts. The older one is a kernel and a squashfs that is loaded as a
+// RAM disk, with configuration on a separate disk labelled cfg. The
+// newer one is a disk image with a verified root filesystem that all
+// VMs share read only, with configuration on a small LVM disk.
+type image struct {
+	kernel string
+
+	// Older layout.
+	squashfs string
+	ramdisk  int64 // size of squashfs in KiB
+
+	// Newer layout.
+	ddi, stub string
+	roothash  string
+}
+
+func findImage(dir string) (*image, error) {
+	img := &image{kernel: filepath.Join(dir, "bzImage")}
+	if _, err := os.Stat(img.kernel); err != nil {
+		return nil, fmt.Errorf("no Infix image in %s: %w", dir, err)
+	}
+	ddi, stub := filepath.Join(dir, "infix-x86_64.raw"), filepath.Join(dir, "lvm-stub.disk")
+	if _, err := os.Stat(ddi); err == nil {
+		if _, err := os.Stat(stub); err != nil {
+			return nil, fmt.Errorf("no Infix image in %s: %w", dir, err)
+		}
+		hash, err := rootHash(ddi)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", ddi, err)
+		}
+		img.ddi, img.stub, img.roothash = ddi, stub, hash
+		return img, nil
+	}
+	img.squashfs = filepath.Join(dir, "rootfs.squashfs")
+	st, err := os.Stat(img.squashfs)
+	if err != nil {
+		return nil, fmt.Errorf("no Infix image in %s, it has neither infix-x86_64.raw nor rootfs.squashfs", dir)
+	}
+	img.ramdisk = (st.Size() + 1023) / 1024
+	return img, nil
+}
+
+// boot makes the writable disk of one VM and returns the QEMU
+// arguments that boot it. They follow what Infix's own run.sh does for
+// each layout.
+func (img *image) boot(dir, name, memory string) ([]string, error) {
+	if img.ddi != "" {
+		disk := filepath.Join(dir, name+".qcow2")
+		out, err := exec.Command("qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw",
+			"-o", "backing_file="+img.stub, disk, "8G").CombinedOutput()
+		if err != nil {
+			return nil, fmt.Errorf("qemu-img: %v: %s", err, out)
+		}
+		return []string{
+			"-M", "q35,smm=on,accel=kvm:tcg", "-cpu", "max", "-m", memory,
+			"-kernel", img.kernel,
+			"-append", "root=/dev/mapper/root roothash=" + img.roothash + " console=ttyS0,115200 loglevel=4",
+			"-drive", "id=disk-stub,if=none,format=qcow2,file=" + disk,
+			"-device", "virtio-blk-pci,drive=disk-stub",
+			"-drive", "id=disk-ddi,if=none,format=raw,read-only=on,file=" + img.ddi,
+			"-device", "virtio-blk-pci,drive=disk-ddi",
+		}, nil
+	}
+
+	mkfs, err := findTool("mkfs.ext4")
+	if err != nil {
+		return nil, err
+	}
+	disk := filepath.Join(dir, name+".cfg")
+	if err := os.WriteFile(disk, nil, 0o600); err == nil {
+		err = os.Truncate(disk, 16<<20)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if out, err := exec.Command(mkfs, "-q", "-F", "-L", "cfg", disk).CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("mkfs.ext4: %v: %s", err, out)
+	}
+	return []string{
+		"-M", "pc,accel=kvm:tcg", "-cpu", "max", "-m", memory,
+		"-kernel", img.kernel, "-initrd", img.squashfs,
+		"-append", fmt.Sprintf("console=ttyS0,115200 root=/dev/ram0 ramdisk_size=%d quiet", img.ramdisk),
+		"-drive", "file=" + disk + ",if=virtio,format=raw",
+	}, nil
+}
+
+// rootHash gives the dm-verity root hash of a disk image. Infix stores
+// it as the unique GUIDs of the first two GPT partitions, the root
+// filesystem and its hash tree.
+func rootHash(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	const sector = 512
+	hdr := make([]byte, 92)
+	if _, err := f.ReadAt(hdr, sector); err != nil {
+		return "", err
+	}
+	if string(hdr[:8]) != "EFI PART" {
+		return "", fmt.Errorf("no GPT partition table")
+	}
+	first := int64(binary.LittleEndian.Uint64(hdr[72:])) * sector
+	size := int64(binary.LittleEndian.Uint32(hdr[84:]))
+	if size < 32 || binary.LittleEndian.Uint32(hdr[80:]) < 2 {
+		return "", fmt.Errorf("GPT has fewer than two partitions")
+	}
+	hash := ""
+	for i := int64(0); i < 2; i++ {
+		g := make([]byte, 16)
+		if _, err := f.ReadAt(g, first+i*size+16); err != nil {
+			return "", err
+		}
+		// A GUID is written with its first three fields byte swapped.
+		hash += fmt.Sprintf("%02x%02x%02x%02x%02x%02x%02x%02x%x",
+			g[3], g[2], g[1], g[0], g[5], g[4], g[7], g[6], g[8:])
+	}
+	return hash, nil
 }
 
 // bridgeNet returns the first three octets of the bridge's IPv4 network

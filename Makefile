@@ -15,8 +15,8 @@ test: web/dist
 	go vet ./...
 	go test ./...
 
-# An unpacked Infix x86_64 release, with bzImage and rootfs.squashfs.
-INFIX_IMAGE ?= $(HOME)/src/github.com/kernelkit/infix/infix-x86_64
+# The images directory of an Infix x86_64 build, or an unpacked release.
+INFIX_IMAGE ?= $(HOME)/src/github.com/kernelkit/infix/output-x86/images
 
 # Real Infix in QEMU. Needs KVM and a host bridge the QEMU bridge helper
 # may use, virbr0 unless QEMU_BRIDGE says otherwise.

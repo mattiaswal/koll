@@ -29,10 +29,12 @@ also stops the machines. Nothing is saved between runs.
 
 It needs:
 
-- `qemu-system-x86_64`, KVM, and `mkfs.ext4`.
-- An unpacked Infix x86_64 release with `bzImage` and
-  `rootfs.squashfs`. `INFIX_IMAGE` says where, the default is
-  `~/src/github.com/kernelkit/infix/infix-x86_64`.
+- `qemu-system-x86_64` with `qemu-img`, and KVM.
+- An Infix x86_64 image. `INFIX_IMAGE` says where, the default is
+  `~/src/github.com/kernelkit/infix/output-x86/images`. Both layouts
+  work: a current build with `bzImage`, `infix-x86_64.raw` and
+  `lvm-stub.disk`, or an older release with `bzImage` and
+  `rootfs.squashfs`, which also needs `mkfs.ext4`.
 - A host bridge with an IPv4 /24 address that QEMU's bridge helper may
   use, see `/etc/qemu/bridge.conf`. The default is libvirt's `virbr0`,
   set `QEMU_BRIDGE` for another. Each machine gets a management port
@@ -43,6 +45,13 @@ The ports between the machines are QEMU UDP sockets on 127.0.0.1 from
 port 21000, so nothing needs root. A factory fresh Infix has no IPv4
 address, so each machine gets its management address set through its
 serial console at boot. Only one such network can run at a time.
+
+Only the first machine is added to the project. The rest are found by
+following LLDP from it, which takes up to half a minute after boot.
+That needs an Infix that reports the management address of its LLDP
+neighbors. With an older one the rest are added by address after 45
+seconds instead. Your own machine may show up as a neighbor on every
+mgmt port if it speaks LLDP on the bridge.
 
 `make fakesim` runs against fake devices built into the tool instead.
 It starts at once and needs nothing installed, and it has hosts and a

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/mattiaswal/koll/internal/project"
 	"github.com/mattiaswal/koll/internal/qemu"
@@ -98,20 +99,47 @@ func main() {
 			return
 		}
 		s.Spread(ctx, *seed)
-		// When the devices advertise a management address over LLDP,
-		// the first one leads to all the others. Older Infix reports
-		// neighbors without an address, and then there is nothing to
-		// follow. The addresses are known here, so use them.
+		if len(rest) == 0 {
+			return
+		}
+		// The first device leads to the others when they advertise a
+		// management address over LLDP. Right after boot they have not
+		// yet, so keep following for as long as an LLDP round takes.
+		found := func() int {
+			have := map[string]bool{}
+			for _, d := range proj.Devices() {
+				have[d.Address] = true
+			}
+			n := 0
+			for _, d := range rest {
+				if have[d.Address] {
+					n++
+				}
+			}
+			return n
+		}
+		for deadline := time.Now().Add(45 * time.Second); found() < len(rest) && time.Now().Before(deadline); {
+			time.Sleep(5 * time.Second)
+			s.ProbeAll(ctx)
+			for _, d := range proj.Devices() {
+				s.Spread(ctx, d)
+			}
+		}
+		if n := found(); n == len(rest) {
+			log.Printf("all %d other devices were found by following LLDP from the first one", n)
+			return
+		}
+		// Infix before 26.11 reports its neighbors without an address,
+		// and then there is nothing to follow. The addresses are known
+		// here, so use them.
 		missing := 0
 		for _, d := range rest {
 			if _, err := proj.Add(d); err == nil {
 				missing++
 			}
 		}
-		if missing > 0 {
-			log.Printf("%d devices could not be reached by following LLDP from the first one and were added by their known addresses. Older Infix reports its neighbors without a management address.", missing)
-			s.ProbeAll(ctx)
-		}
+		log.Printf("%d devices could not be reached by following LLDP and were added by their known addresses. Older Infix reports its neighbors without a management address.", missing)
+		s.ProbeAll(ctx)
 	}()
 
 	log.Printf("serving on http://%s", *listen)
