@@ -42,6 +42,8 @@ type Info struct {
 	// would lose something. Empty when the device does not let both
 	// be read.
 	Config string `json:"config,omitempty"`
+	// Alarms is the active alarms, worst first.
+	Alarms []Alarm `json:"alarms,omitempty"`
 }
 
 type Interface struct {
@@ -341,6 +343,9 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 	// Optional, and not worth failing the whole read for.
 	info.Software, _ = ReadSoftware(ctx, c)
 	info.Config = configState(ctx, c)
+	if mods["ietf-alarms"] {
+		info.Alarms, _ = ReadAlarms(ctx, c)
+	}
 
 	if mods["ietf-hardware"] {
 		var hw struct {

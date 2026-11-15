@@ -11,6 +11,22 @@ const css = (name: string) => getComputedStyle(document.documentElement).getProp
 let topo: api.Topology = { nodes: [], links: [], nets: [], layout: {} };
 let selectedNet: string | null = null;
 
+// Alarms come worst first from the server.
+const severe = (s?: string) => s === "critical" || s === "major";
+const alarmNodes = () => topo.nodes.filter((n) => n.info?.alarms?.length);
+
+function alarmClass(n: api.Node) {
+  const worst = n.info?.alarms?.[0];
+  return !worst ? "" : severe(worst.severity) ? "alarm-bad" : "alarm-warn";
+}
+
+// alarmLabel is the line under a device on the map that says it has
+// alarms.
+function alarmLabel(n: api.Node) {
+  const count = n.info?.alarms?.length ?? 0;
+  return count ? [`\u26a0 ${count} ${count === 1 ? "alarm" : "alarms"}`] : [];
+}
+
 // netLabel is the lines under a device name on the map: its IPv4
 // addresses with prefix length, cut short when there are many.
 function netLabel(id: string) {
@@ -143,6 +159,9 @@ function applyStyle() {
     { selector: "node.infix.path", style: { "underlay-color": css("--accent"), "underlay-opacity": 0.55 } },
     // A frame, so a selected device still shows its glow.
     // Running config that is not saved to startup.
+    // A device with alarms has its name in the colour of the worst one.
+    { selector: "node.alarm-warn", style: { color: css("--warn") } },
+    { selector: "node.alarm-bad", style: { color: css("--bad") } },
     { selector: "node.unsaved", style: { "border-width": 3, "border-color": css("--warn"), "border-style": "dashed" } },
     { selector: "node.infix:selected", style: { "border-width": 3, "border-color": css("--text") } },
     {
@@ -202,12 +221,13 @@ function render(t: api.Topology) {
     cy.add(
       t.nodes.map((n) => ({
         group: "nodes" as const,
-        data: { id: n.id, label: [n.label, ...netLabel(n.id)].join("\n") },
+        data: { id: n.id, label: [n.label, ...netLabel(n.id), ...alarmLabel(n)].join("\n") },
         position: pos.get(n.id),
         classes: [
           !n.managed ? "unmanaged" : n.error ? "error" : "",
           n.info?.driver === "infix" ? "infix" : "",
           n.info?.config === "unsaved" ? "unsaved" : "",
+          alarmClass(n),
         ].join(" "),
       })),
     );
@@ -602,6 +622,31 @@ function renderLink(panel: HTMLElement, l: api.Link) {
 // devices on the map and lists their addresses.
 function renderNets(panel: HTMLElement) {
   panel.append(el("p", "Select a device or a link on the map.", "hint"));
+
+  // Which devices have alarms, the ones with the worst first. A click
+  // goes to the device, where the alarms are listed.
+  const alarmed = alarmNodes().sort(
+    (a, b) => Number(severe(b.info!.alarms![0].severity)) - Number(severe(a.info!.alarms![0].severity)) || b.info!.alarms!.length - a.info!.alarms!.length,
+  );
+  if (alarmed.length) {
+    panel.append(el("h2", "Alarms"));
+    const table = el("table");
+    const head = el("tr");
+    head.append(el("th", "Device"), el("th", "Alarms"), el("th", "Worst"));
+    table.append(head);
+    for (const n of alarmed) {
+      const a = n.info!.alarms!;
+      const tr = el("tr", undefined, "pick");
+      tr.append(el("td", n.label), el("td", String(a.length)), el("td", `${a[0].severity}: ${a[0].text || a[0].type}`, `sev-${a[0].severity}`));
+      tr.onclick = () => {
+        cy.elements().unselect();
+        cy.getElementById(n.id).select();
+      };
+      table.append(tr);
+    }
+    panel.append(table);
+  }
+
   panel.append(el("h2", "IP networks"));
   if (!net) {
     const add = el("button", "New network on a VLAN");
@@ -1290,6 +1335,21 @@ function renderPanel() {
     panel.append(form);
   }
   if (node.error) panel.append(el("p", node.error, "error"));
+  if (i?.alarms?.length) {
+    panel.append(el("h3", `Alarms (${i.alarms.length})`));
+    const table = el("table");
+    for (const a of i.alarms) {
+      const tr = el("tr");
+      const since = a.since ? new Date(a.since) : null;
+      tr.append(
+        el("td", a.severity, `sev-${a.severity}`),
+        el("td", a.text || `${a.type}${a.resource ? " on " + a.resource : ""}`),
+        el("td", since && !isNaN(since.getTime()) ? since.toLocaleString() : "", "hint"),
+      );
+      table.append(tr);
+    }
+    panel.append(table);
+  }
   if (i?.config === "unsaved") {
     panel.append(el("p", "The running config is not saved to startup. What differs is lost when the device restarts.", "warn"));
     const btn = el("button", "Save to startup");
@@ -1348,6 +1408,8 @@ function showStatus(note?: string) {
   s.className = "";
   s.textContent = (note ? note + " " : "") + `${managed} devices` + (bad ? `, ${bad} unreachable` : "");
   if (unsaved) s.append(el("span", `, ${unsaved} with config not saved to startup`, "warn"));
+  const alarmed = alarmNodes();
+  if (alarmed.length) s.append(el("span", `, ${alarmed.length} with alarms`, alarmed.some((n) => severe(n.info!.alarms![0].severity)) ? "error" : "warn"));
 }
 
 // save copies running to startup on some devices, after asking.

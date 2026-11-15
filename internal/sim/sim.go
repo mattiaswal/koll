@@ -33,6 +33,9 @@ type Device struct {
 	NoNMDA bool
 	// Password overrides Pass for this device.
 	Password string
+	// Alarms is alarms the device has besides the ones for ports
+	// without link, as text by severity, such as "minor": "Fan slow".
+	Alarms map[string]string
 	// FailInstall makes an installation end with this error.
 	FailInstall string
 	// FailBoot makes the device come back on its old software after
@@ -243,7 +246,7 @@ func (d *Device) modules() []string {
 	}
 	return []string{
 		"ietf-system", "ietf-interfaces", "ietf-ip", "ietf-hardware",
-		"ieee802-dot1ab-lldp", "infix-interfaces",
+		"ieee802-dot1ab-lldp", "infix-interfaces", "ietf-alarms",
 	}
 }
 
@@ -261,6 +264,34 @@ func (d *Device) oper(node string) (any, bool) {
 	}
 
 	switch node {
+	case "ietf-alarms:alarms":
+		if !has("ietf-alarms") {
+			return nil, false
+		}
+		// Like Infix, a port that is switched on and has no link is
+		// an alarm. Switching it off is how to say it is not in use.
+		var alarms []obj
+		now := d.sw.bootTime.UTC().Format("2006-01-02T15:04:05Z")
+		for _, p := range d.Ports {
+			if _, linked := d.peers[p]; linked || d.ifcfg[p]["enabled"] == false {
+				continue
+			}
+			alarms = append(alarms, obj{
+				"resource":      fmt.Sprintf("/ietf-interfaces:interfaces/interface[name='%s']", p),
+				"alarm-type-id": "infix-alarms:link-down", "alarm-type-qualifier": "",
+				"time-created": now, "last-raised": now, "is-cleared": false,
+				"perceived-severity": "major", "alarm-text": "No link on " + p,
+			})
+		}
+		for sev, text := range d.Alarms {
+			alarms = append(alarms, obj{
+				"resource": "/ietf-hardware:hardware", "alarm-type-id": "infix-alarms:external", "alarm-type-qualifier": sev,
+				"time-created": now, "last-raised": now, "is-cleared": false,
+				"perceived-severity": sev, "alarm-text": text,
+			})
+		}
+		return obj{"alarm-list": obj{"number-of-alarms": len(alarms), "alarm": alarms}}, true
+
 	case "ietf-system:system-state":
 		return d.softwareState(), true
 

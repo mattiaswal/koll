@@ -148,6 +148,20 @@ let them in. The tool cannot tell what version a file holds, so it
 judges an upgrade by the device starting from the slot that was
 written.
 
+## Alarms
+
+The active alarms of every device are read with the rest. A device with
+alarms has a line under its name on the map saying how many, and its
+name is in the colour of the worst one. The top bar counts the devices
+with alarms. With nothing selected, the side panel lists them, worst
+first, and a click goes to the device, where each alarm is listed with
+its severity, text and time.
+
+This is the standard `ietf-alarms` model, which Infix has. Infix raises
+an alarm for every port that is switched on and has no link, so a
+switch with unused ports always has alarms until those ports are
+switched off, which Disable unused ports does.
+
 ## Unsaved config
 
 Every time the devices are read, the running config of each is compared

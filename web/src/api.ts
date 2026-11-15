@@ -38,6 +38,15 @@ export interface Info {
   interfaces: Interface[];
   software?: { compatible: string; booted?: string; version?: string };
   config?: "saved" | "unsaved";
+  alarms?: Alarm[];
+}
+
+export interface Alarm {
+  severity: string;
+  type: string;
+  resource?: string;
+  text?: string;
+  since?: string;
 }
 
 export interface SaveResult {
