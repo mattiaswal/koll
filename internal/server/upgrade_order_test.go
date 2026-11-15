@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/mattiaswal/koll/internal/server"
 )
@@ -31,6 +32,25 @@ func TestUpgradeRestartOrder(t *testing.T) {
 						far, dev(n, far).BootTime(), near, dev(n, near).BootTime())
 				}
 			}
+		}
+	}
+}
+
+// A device on a poor link is off the network when the upgrade gets to
+// it, and comes back a little later. It is waited for, not failed.
+func TestUpgradeDeviceAwayAtFirst(t *testing.T) {
+	defer server.FastUpgrades()()
+	s, n, ids := demo(t)
+	dev(n, "access2").Away(400 * time.Millisecond)
+
+	// As the canary, where giving up would stop the whole upgrade.
+	u := runUpgrade(t, s, ids["access2"])
+	if u.State != "done" {
+		t.Fatalf("upgrade: %+v", u)
+	}
+	for name, v := range versions(n) {
+		if v != "2.0" {
+			t.Errorf("%s runs %s, want 2.0", name, v)
 		}
 	}
 }

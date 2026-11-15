@@ -145,6 +145,12 @@ order comes from the map, counting links from where this machine is on
 it. If a device still answers on its old run afterwards, the restart is
 asked for again. One device failing does not hold back the rest.
 
+A device that does not answer is not given up on at once. One on a poor
+link drops off the network now and then, so the tool keeps trying for
+five minutes before it calls the device failed, and shows that it is
+waiting. Pick a canary with a good connection: while the tool waits for
+the canary, nothing else happens.
+
 The devices fetch the file themselves over HTTP, from this machine on
 the address that faces them, on a port opened for the upgrade and
 under a path that cannot be guessed. A firewall on this machine has to

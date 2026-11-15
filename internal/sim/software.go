@@ -56,6 +56,14 @@ func (d *Device) Booted() (slot, version string) {
 	return d.sw.booted, d.sw.versions[d.sw.booted]
 }
 
+// Away takes the device off the network for a while, without it
+// restarting, as on a link that comes and goes.
+func (d *Device) Away(dur time.Duration) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.sw.downUntil = time.Now().Add(dur)
+}
+
 // BootTime is when the device last started.
 func (d *Device) BootTime() time.Time {
 	d.mu.Lock()

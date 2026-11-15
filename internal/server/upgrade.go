@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -32,6 +33,8 @@ var (
 	upgradeBootTime    = 10 * time.Minute // restart until it answers again
 	upgradeResend      = 45 * time.Second // before a restart that did not happen is asked for again
 	upgradeTimeout     = 45 * time.Second // one request to a device during an upgrade
+	upgradeReach       = 5 * time.Minute  // how long to keep trying a device that does not answer
+	upgradeRetryPause  = 10 * time.Second // between those tries
 )
 
 // UpgradeDevice is the progress of one device in an upgrade.
@@ -322,24 +325,46 @@ func (s *Server) client(d project.Device) *restconf.Client {
 	return restconf.New(d.Address, d.Username, d.Password, d.VerifyTLS)
 }
 
-// readSoftware reads the software state, and tries a few times. A
-// device that is busy or far away over a poor link can miss one answer,
-// and that is no reason to give up on upgrading it.
-func readSoftware(ctx context.Context, c *restconf.Client) (*device.Software, error) {
-	var err error
-	for try := 0; try < 3; try++ {
-		if try > 0 {
-			time.Sleep(upgradePoll)
-		}
-		var sw *device.Software
-		if sw, err = device.ReadSoftware(ctx, c); err == nil {
+// readSoftware reads the software state, and keeps trying for a while
+// when there is no answer. A device on a poor link drops off the
+// network now and then, for longer than a few seconds, and that is no
+// reason to give up on upgrading it. waiting is told about each miss.
+func readSoftware(ctx context.Context, c *restconf.Client, waiting func(try int, err error)) (*device.Software, error) {
+	start := time.Now()
+	for try := 1; ; try++ {
+		sw, err := device.ReadSoftware(ctx, c)
+		if err == nil {
 			if sw == nil {
 				return nil, fmt.Errorf("the device reports no software state")
 			}
 			return sw, nil
 		}
+		if time.Since(start) > upgradeReach {
+			return nil, fmt.Errorf("no answer in %v, %d tries: %w", upgradeReach, try, err)
+		}
+		if waiting != nil {
+			waiting(try, err)
+		}
+		time.Sleep(upgradeRetryPause)
 	}
-	return nil, fmt.Errorf("no answer in three tries: %w", err)
+}
+
+// transient reports whether a failed request is worth trying again:
+// the device was not reached, or it answered that it cannot right now.
+// An answer that says no is not.
+func transient(err error) bool {
+	var re *restconf.Error
+	return !errors.As(err, &re) || re.Status >= 500
+}
+
+// reason is the short end of a network error, without the URL that the
+// user did not write and cannot do anything with.
+func reason(err error) string {
+	msg := err.Error()
+	if i := strings.LastIndex(msg, ": "); i >= 0 && strings.Contains(msg, "://") {
+		return msg[i+2:]
+	}
+	return msg
 }
 
 // origin is where this machine is on the map, when it is there: an
@@ -440,17 +465,39 @@ func (s *Server) installOn(ctx context.Context, u *Upgrade, ud *UpgradeDevice) b
 	}
 	u.set(ud, func() { ud.State, ud.Message = "installing", "starting" })
 
-	before, err := readSoftware(ctx, c)
+	waiting := func(try int, err error) {
+		u.set(ud, func() { ud.Message = fmt.Sprintf("no contact (%s), trying again, try %d", reason(err), try+1) })
+	}
+	before, err := readSoftware(ctx, c, waiting)
 	if err != nil {
 		return failed("could not read the software state, nothing was installed: %v", err)
 	}
+	u.set(ud, func() { ud.Message = "starting" })
 	link, err := s.serve(u, d)
 	if err != nil {
 		return failed("%v", err)
 	}
 	input := map[string]any{"infix-system:input": map[string]string{"url": link}}
-	if err := c.RPC(ctx, "infix-system:install-bundle", input, nil); err != nil {
-		return failed("the device refused the installation: %v", err)
+	for begun := time.Now(); ; {
+		err := c.RPC(ctx, "infix-system:install-bundle", input, nil)
+		if err == nil {
+			break
+		}
+		if !transient(err) {
+			return failed("the device refused the installation: %v", err)
+		}
+		// The request may have arrived though no answer did. Then
+		// the device is installing, and asking again would only be
+		// refused.
+		if sw, e := device.ReadSoftware(ctx, c); e == nil && sw != nil &&
+			sw.Installer.Operation != "" && sw.Installer.Operation != "idle" {
+			break
+		}
+		if time.Since(begun) > upgradeReach {
+			return failed("could not start the installation, nothing was installed: %v", err)
+		}
+		u.set(ud, func() { ud.Message = fmt.Sprintf("no contact (%s), trying again", reason(err)) })
+		time.Sleep(upgradeRetryPause)
 	}
 
 	// The installer goes from idle to busy and back to idle. A quick
@@ -536,7 +583,11 @@ func (s *Server) requestRestart(ctx context.Context, u *Upgrade, ud *UpgradeDevi
 	d := u.devs[ud.ID]
 	c := s.client(d)
 	c.SetTimeout(upgradeTimeout)
-	before, err := readSoftware(ctx, c)
+	before, err := readSoftware(ctx, c, func(try int, err error) {
+		u.set(ud, func() {
+			ud.Message = fmt.Sprintf("installed, no contact (%s), trying again, try %d", reason(err), try+1)
+		})
+	})
 	if err != nil {
 		u.set(ud, func() {
 			ud.State, ud.Error = "failed", fmt.Sprintf("could not read the software state before the restart, it was not restarted: %v", err)
