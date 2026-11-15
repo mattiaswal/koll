@@ -1,98 +1,233 @@
-# koll
+# Koll
 
-Web application for configuring a network of RESTCONF devices as one
-unit. Built for Infix, meant to work with any RESTCONF device.
+Koll shows a network of switches as one map and lets you change it
+as one thing. You point at the two ends of what you want, and the
+switches in between are worked out and configured for you.
 
-Status: device inventory, topology map, and VLANs between two edge
-ports on Infix switches.
+The name is Swedish. To "ha koll" on something is to keep an eye on it
+and have it under control. Koll asks every device who its neighbors are,
+over LLDP, and that is how it finds the network. Then it goes in over
+RESTCONF and changes things. The command is `koll`.
 
-## Build and run
+It talks RESTCONF to the devices and is built for
+[Infix](https://github.com/kernelkit/infix).
 
-Needs Go and Node.js.
+![Koll with a VLAN being planned between two hosts](doc/overview.png)
+
+The picture shows a VLAN being set up between two PCs. The two PCs were
+clicked. The seven switches between them, and what changes on each, came
+from Koll.
+
+## What it does
+
+See the network:
+
+- A map of the devices and the links between them, wired and wifi.
+- What every link carries: speed, VLANs, spanning tree state, signal.
+- The IP addresses and networks in use, and who is on each.
+- Alarms, on the device that has them, as they happen.
+- Which devices have changes that are not saved to startup.
+
+Change the network:
+
+- A VLAN between two ports or two hosts, across any number of switches.
+- An IP network on a VLAN, with addresses handed out.
+- IP addresses on single interfaces.
+- Switch off every port that is not in use.
+- Save running config to startup, on one device or all.
+
+Look after the devices:
+
+- Back up the startup config of every device in one zip.
+- Upgrade all devices of one type, with one of them going first.
+- A console on any device, in the browser.
+
+Nothing is written to a device before you have seen what will change
+and pressed a button to apply it.
+
+## Getting started
+
+You need Go and Node.js.
 
     make
-    ./koll            # serves http://127.0.0.1:8080, project in network.json
-    make sim                # nine real Infix switches in QEMU, nothing saved
-    make fakesim            # ten fake switches with hosts, nothing saved
+    ./koll
 
-Add one device by address. Its credentials are tried on every LLDP
-neighbor it reports, and on theirs, so one device usually brings in the
-whole network. A neighbor that does not accept them shows up dashed on
-the map and can be added with its own credentials.
+Open http://127.0.0.1:8080 and add one device by address, with its user
+and password. Its login is then tried on every neighbor it reports, and
+on theirs, so one device usually brings in the whole network. A neighbor
+that does not accept the login is drawn dashed and can be added with its
+own.
+
+The devices and the layout of the map are saved in `network.json`.
+
+| Flag | Default | |
+|---|---|---|
+| `-listen` | `127.0.0.1:8080` | Where the UI is served. |
+| `-project` | `network.json` | The project file. |
+| `-alarm-poll` | `10s` | How often to look for changed alarms. `0` turns it off. |
+| `-qemu` | | Run against Infix in QEMU, see below. |
+| `-qemu-bridge` | `virbr0` | Host bridge for the virtual machines. |
+| `-sim` | | Run against built-in fake devices, see below. |
+
+### Before you put it on a network
+
+There is no login. Anyone who can open the UI can configure the devices
+and get a shell on them, so keep it on localhost. Requests from other
+web sites are refused.
+
+The project file holds the device passwords in clear text. It is written
+with mode 0600.
+
+Device certificates are not verified, since they are usually self
+signed. The SSH host key of a device is stored the first time the
+console connects and has to be the same after that.
 
 ## Trying it without hardware
 
-`make sim` boots nine Infix virtual machines in QEMU, wired as a ring of
-four with access switches chained off it, and opens the tool on them.
-They come up in well under a minute with KVM. Stop with Ctrl-C, which
-also stops the machines. Nothing is saved between runs.
+### Real Infix in QEMU
+
+    make sim
+
+This boots nine Infix virtual machines, wired as a ring of four with
+access switches chained off it, and opens Koll on them. They are up
+in well under a minute with KVM. Ctrl-C stops them. Nothing is kept
+between runs.
 
 It needs:
 
 - `qemu-system-x86_64` with `qemu-img`, and KVM.
 - An Infix x86_64 image. `INFIX_IMAGE` says where, the default is
   `~/src/github.com/kernelkit/infix/output-x86/images`.
-  - A current build with `infix-x86_64.disk` is booted from that disk
-    through UEFI, like real hardware. This needs the OVMF firmware in
-    `/usr/share/OVMF`. It is the only way the machines have slots to
-    install software into, so the only one where Upgrade can be tried.
-    The `infix-x86_64.pkg` next to the disk image is a file to try it
-    with.
-  - Without OVMF, a current build is booted from `bzImage` and
-    `infix-x86_64.raw`.
-  - An older release with `bzImage` and `rootfs.squashfs` also works,
-    and needs `mkfs.ext4`.
+- The OVMF firmware in `/usr/share/OVMF`, to boot the image from disk
+  like real hardware. Without it the machines boot straight from the
+  kernel, and then they have nowhere to install software, so Upgrade
+  cannot be tried.
 - A host bridge with an IPv4 /24 address that QEMU's bridge helper may
   use, see `/etc/qemu/bridge.conf`. The default is libvirt's `virbr0`,
-  set `QEMU_BRIDGE` for another. Each machine gets a management port
-  on it with an address from .201 and up.
+  `QEMU_BRIDGE` picks another. Each machine gets a management port on
+  it, with an address from .201 and up.
 - About 450 MB of memory per machine.
 
 The ports between the machines are QEMU UDP sockets on 127.0.0.1 from
 port 21000, so nothing needs root. A factory fresh Infix has no IPv4
-address, so each machine gets its management address set and saved
-through its serial console at boot. Only one such network can run at a time.
+address. Each machine gets its management address set and saved through
+its serial console at boot. Only one such network can run at a time.
 
-Only the first machine is added to the project. The rest are found by
-following LLDP from it, which takes up to half a minute after boot.
-That needs an Infix that reports the management address of its LLDP
-neighbors. With an older one the rest are added by address after 45
-seconds instead. Your own machine may show up as a neighbor on every
-mgmt port if it speaks LLDP on the bridge.
+An older Infix release, with `bzImage` and `rootfs.squashfs`, also boots.
+That needs `mkfs.ext4`.
 
-`make fakesim` runs against fake devices built into the tool instead.
-It starts at once and needs nothing installed, and it has hosts and a
-wifi link, which the QEMU network does not. The fakes only know what
-the tool asks for, so what works there may still fail on real Infix.
+To try an upgrade, use the `infix-x86_64.pkg` that sits next to the
+image.
 
-## IP networks
+### Fake devices
 
-The addresses on every interface are read and grouped by network. Each
-device on the map lists its IPv4 addresses under its name. With nothing
-selected, the side panel lists all networks and who is on them. Click a
-network to mark its devices on the map.
+    make fakesim
+
+This runs against ten fake switches built into Koll. It starts at
+once and needs nothing installed. It also has hosts on the access ports,
+a wifi link and a few alarms, which the QEMU network does not.
+
+The fake devices only know what Koll asks them. Several bugs were
+only found on real Infix, so what works here is not proof.
+
+## The map
+
+Infix devices are drawn as Jack. Other managed devices are a plain box.
+A device that is only seen through a neighbor, such as a PC or a switch
+nobody has added, is a dashed box.
+
+Click a device for its ports, addresses, software and alarms. Click a
+link for what each end reports. With nothing selected, the side panel
+lists the alarms and the IP networks.
+
+What the look of a device says:
+
+| | |
+|---|---|
+| Glow in red, orange, amber or yellow | It has alarms. The colour is the worst one: critical, major, minor, warning. |
+| Dashed frame | Its running config is not saved to startup. |
+| Blue | It is on the path of the VLAN you are setting up. |
+| Green | It is on the IP network you picked in the list. |
+
+And a link:
+
+| | |
+|---|---|
+| Label | The VLANs it carries, and for wifi the network name and signal. |
+| Dotted | A wifi link. |
+| Dashed in the warning colour | Some VLAN does not get across it. |
+
+### Links
+
+Wired links come from LLDP. Wifi links come from the radio state: an
+access point lists its stations, a station names the access point it is
+on, and mesh points list their peers.
+
+Two stations on one access point hear each other's LLDP, because the
+access point relays it. That is not a link, and it is not drawn. A
+station that is not a managed device, such as a phone, is not drawn
+either, unless it speaks LLDP.
+
+A VLAN gets across a link when both ends carry it the same way, or when
+it is untagged towards a port with no VLANs at all, which is how an
+access port meets a plain port. Anything else is marked.
+
+### What is current and what is not
+
+Alarms follow along while a page is open, within about fifteen seconds.
+Everything else is read when Koll starts, when you press Refresh, and
+after a change made with Koll.
+
+## VLAN between two ends
+
+Press New VLAN and click the two ends, then give a VLAN ID.
+
+An end is either a host on the map, where Koll knows which switch
+port it is on, or a switch, where you pick the port. The path lights up
+as soon as the second end is picked. Preview lists what changes on each
+switch. Apply writes it.
+
+A picked port becomes an untagged access port, with its PVID set. If you
+pick the port that leads towards the other end, the VLAN just arrives
+tagged on it and no access port is set there. Every link between the
+ends carries the VLAN tagged, also on the switches you never clicked.
+
+Things to know:
+
+- If a switch has a bridge that does not filter on VLAN, adding a VLAN
+  turns filtering on, and its other ports stop forwarding. The preview
+  warns about it. If you reach the switch through one of those ports,
+  you lose contact.
+- The path is the shortest one over the links on the map. In a ring,
+  spanning tree may forward another way, and the VLAN then has to be
+  added on that path too.
+- Wifi links are never used for the path.
+- Nothing is removed. A port that is an access port in another VLAN is
+  refused, not moved.
+- Apply stops at the first switch that fails. The switches before it
+  keep the change.
+- Koll does not remember the VLANs it made. It reads them back from
+  the devices like everything else.
 
 ## IP addresses
 
 Select a device to see its addresses. Add one by picking the interface
-and typing the address with its prefix length, or press Remove next to
-one. Either way the tool first shows what will change and what is wrong
-with it, and writes nothing until you press Apply.
+and typing the address with its prefix length. Press Remove next to one
+to take it away.
 
-It refuses an address that another device or interface already has, a
-second interface of the same device in the same network, the network
+Koll refuses an address that another device or interface already has,
+a second interface of the same device in the same network, the network
 and broadcast addresses, and an address on a bridge port. Only an
 address that is set in the configuration can be removed, not one the
-device got from DHCP or by itself. Removing the address the tool
-reaches the device on takes an extra tick in a box, since it cuts the
-tool off.
+device got from DHCP or by itself. Removing the address Koll reaches
+the device on takes an extra tick in a box, since it cuts Koll off.
 
 ### A network on a VLAN
 
-New network on a VLAN, in the list of IP networks, puts switches on one
-IP network in one go. Give the VLAN and the network, and tick the
+New network on a VLAN, in the list of IP networks, puts several switches
+on one IP network in one go. Give the VLAN and the network, and tick the
 switches, out of those that carry the VLAN. Each gets the next free
-address in the network.
+address.
 
 On a VLAN filtering bridge the address does not go on a port or on the
 bridge. Each switch gets a VLAN interface on top of its bridge, `vlan10`
@@ -101,163 +236,143 @@ so that frames reach that interface. A switch that already has an
 address in the network keeps it. If one of the switches cannot be done,
 nothing is written to any of them.
 
-## Links
-
-Wired links come from LLDP. Wifi links come from the radio state: an
-access point lists its stations, a station names the access point it is
-on, and mesh points list their peers. Wifi links are dotted on the map.
-A station that is not a managed device, such as a phone, is not drawn.
-
-Click a link to see what each end reports: link state, speed, spanning
-tree state, the VLANs it carries and for wifi the signal and rates. A
-link where some VLAN does not get across is drawn dashed in the warning
-colour. A VLAN gets across when both ends carry it the same way, or
-when it is untagged towards a port with no VLANs at all, which is how
-an access port meets a plain port.
-
 ## Unused ports
 
-Disable unused ports in the top bar reads every device again and lists
-the Ethernet ports that are switched on but have no link. Nothing is
-changed until you press the button under the list. The devices are then
-read once more, and a port where the link came up in the meantime is
-left alone.
+Disable unused ports reads every device again and lists the Ethernet
+ports that are switched on but have no link. Nothing is changed until
+you press the button under the list. The devices are then read once
+more, and a port where the link came up in the meantime is left alone.
 
-A switched off port stays dark when something is plugged into it.
-There is no button to switch ports on again yet, that is done on the
+A port that is switched off stays dark when something is plugged in.
+There is no button to switch ports on again yet. That is done on the
 device.
-
-## Upgrade
-
-Upgrade in the top bar installs new software on all devices of one
-type. Pick the type, the software file and a canary. Devices are of the
-same type when they report the same software compatibility, such as
-`infix-x86_64`, which is what decides whether a file fits.
-
-The canary goes through the whole upgrade alone first: it installs the
-file, restarts, and has to come back running the new software. If it
-does not, the upgrade stops and no other device is touched. If it does,
-the others install the file, four at a time. When all of them have, they
-are restarted in one go to keep the outage short, but in order: the
-ones furthest from this machine first. A device that others are reached
-through must not go down before they have been told to restart. The
-order comes from the map, counting links from where this machine is on
-it. If a device still answers on its old run afterwards, the restart is
-asked for again. One device failing does not hold back the rest.
-
-A device that does not answer is not given up on at once. One on a poor
-link drops off the network now and then, so the tool keeps trying for
-five minutes before it calls the device failed, and shows that it is
-waiting. Pick a canary with a good connection: while the tool waits for
-the canary, nothing else happens.
-
-The devices fetch the file themselves over HTTP, from this machine on
-the address that faces them, on a port opened for the upgrade and
-under a path that cannot be guessed. A firewall on this machine has to
-let them in. The tool cannot tell what version a file holds, so it
-judges an upgrade by the device starting from the slot that was
-written.
 
 ## Alarms
 
-The active alarms of every device are read with the rest. A device with
-alarms glows on the map in the colour of its worst alarm, from red for
-critical over orange and amber to yellow for a warning, and has a line
-under its name saying how many. The top bar counts the devices
-with alarms. With nothing selected, the side panel lists them, worst
-first, and a click goes to the device, where each alarm is listed with
-its severity, text and time.
+Koll shows the active alarms of every device, from the standard
+`ietf-alarms` model.
 
-Alarms are kept current while a page is open. Every ten seconds each
-device is asked when its alarm list last changed and how many alarms it
-has, which is one small request, and the alarms are read again only
-where that answer is new. `-alarm-poll` sets the interval, and 0 turns
-it off. Everything else on the map is only read on Refresh and after a
-change made with the tool.
+Infix raises an alarm for every port that is switched on and has no
+link. A switch with unused ports therefore always has alarms, until
+those ports are switched off, which is what Disable unused ports is for.
 
-This is the standard `ietf-alarms` model, which Infix has. Infix raises
-an alarm for every port that is switched on and has no link, so a
-switch with unused ports always has alarms until those ports are
-switched off, which Disable unused ports does.
+While a page is open, each device is asked every ten seconds when its
+alarm list last changed and how many alarms it has. That is one small
+request. The alarms are read again only where the answer is new.
+
+Koll does not acknowledge, close or shelve alarms.
 
 ## Unsaved config
 
 Every time the devices are read, the running config of each is compared
-with its startup config. A device where they differ would lose
-something on a restart. It gets a dashed frame in the warning colour on
-the map, a line in its panel, and is counted in the top bar.
+with its startup config. A device where they differ would lose something
+on a restart.
 
-An empty container needs care in that comparison. A plain YANG
-container only groups things, and a device may have an empty one in
-running and not in startup without anything having been changed. Infix
-does. A presence container is a setting by being there, such as
-`ietf-ip:ipv6` on an interface, which turns IPv6 on with its defaults.
-The two look the same in the data, so the tool reads the YANG models
-from the device, once per software version, to know which is which. A
-device that does not hand its models out at `/yang/` has all its empty
-containers left out of the comparison.
+Save to startup in the top bar saves on every such device, after listing
+them. The button in a device's panel saves on that one. The "Save to
+startup" tick boxes on the changes Koll makes do the same right away.
 
-Save to startup in the top bar saves on every such device, after
-listing them. The button in a device's panel saves on that one. The
-"Save to startup" tick boxes on the changes the tool makes do the same
-thing right away.
+An empty container needs care in the comparison. A plain YANG container
+only groups things, and a device may have an empty one in running and
+not in startup without anything having been changed. Infix does. A
+presence container is a setting by being there, such as `ietf-ip:ipv6`
+on an interface, which turns IPv6 on with its defaults. The two look the
+same in the data, so Koll reads the YANG models from the device, once
+per software version, to know which is which. A device that does not
+hand its models out at `/yang/` has all its empty containers left out of
+the comparison.
 
 ## Backup
 
-Backup in the top bar reads the startup config of every device and
-downloads them as one zip, a JSON file per device named after its
-hostname. The files are indented so two backups can be compared with
-diff. A device that cannot be read does not stop the others. It is
-listed in `backup.txt` in the zip.
+Backup reads the startup config of every device and downloads them as
+one zip, a JSON file per device named after its hostname. The files are
+indented, so two backups can be compared with diff. A device that cannot
+be read does not stop the others. It is listed in `backup.txt` in the
+zip.
 
 The files hold what the device holds: password hashes and, depending on
 the device, private keys. Store the zip accordingly.
 
+There is no restore.
+
+## Upgrade
+
+Upgrade installs new software on all devices of one type. Pick the type,
+the software file and a canary. Devices are of the same type when they
+report the same software compatibility, such as `infix-x86_64`, which is
+what decides whether a file fits.
+
+1. The canary goes through the whole upgrade alone. It installs the
+   file, restarts, and has to come back running the new software. If it
+   does not, the upgrade stops and no other device is touched.
+2. The others install the file, four at a time.
+3. When all of them have, they are restarted in one go, the ones
+   furthest from this machine first.
+
+The order matters. A device that others are reached through must not go
+down before they have been told to restart. It comes from the map,
+counting links from where this machine is on it. If a device still
+answers on its old run afterwards, the restart is asked for again.
+
+A device that does not answer is not given up on at once. One on a poor
+link drops off the network now and then, so Koll keeps trying for
+five minutes and shows that it is waiting. Pick a canary with a good
+connection: while Koll waits for the canary, nothing else happens.
+
+The devices fetch the file themselves over HTTP, from this machine on
+the address that faces them, on a port opened for the upgrade and under
+a path that cannot be guessed. A firewall on this machine has to let
+them in.
+
+Things to know:
+
+- Koll cannot tell what version a file holds. It judges an upgrade by
+  the device starting from the slot that was written, and shows the
+  version before and after for you to check.
+- One device failing does not hold back the rest. They still restart
+  into the new software.
+- A running upgrade cannot be cancelled, and there is no rollback.
+
 ## Console
 
-Select a device and press Console to get a terminal on it under the
-map. The server logs in over SSH on port 22 with the credentials the
-device was added with. The host key is stored the first time and has to
-be the same after that.
+Select a device and press Console to get a terminal on it under the map.
+Koll logs in over SSH on port 22 with the user and password the
+device was added with. One console is open at a time.
 
-## VLAN between two ports
+## How it talks to the devices
 
-Press New VLAN and click the two ends, then give a VLAN ID. An end is
-either a host on the map, where the tool knows which switch port it sits
-on, or a switch, where you pick the port yourself. Preview shows the path and
-what changes on each switch. A picked port becomes an untagged access
-port. If you pick the uplink, the port towards the other end, the VLAN
-just arrives tagged on it and no access port is set. Every link between
-the ends carries the VLAN tagged, also on the switches you never
-clicked. Apply writes it to running config, and to
-startup if you tick the box.
+| For | Model |
+|---|---|
+| Neighbors and links | `ieee802-dot1ab-lldp` |
+| Ports, state, speed | `ietf-interfaces`, `ieee802-ethernet-interface` |
+| IP addresses | `ietf-ip` |
+| Alarms | `ietf-alarms` |
+| Running and startup config | NMDA datastores, RFC 8527 |
+| Bridges, VLANs, VLAN interfaces, wifi | `infix-interfaces` |
+| Software and upgrade | `infix-system` |
 
-Limits so far:
+The first five rows are standard models and work on any device that has
+them. The last two are Infix's own. A device without `infix-interfaces`
+shows up on the map with its ports, addresses and alarms, but Koll
+does not set up VLANs on it.
 
-- Only the Infix bridge model is written. Other devices are refused.
-- Wifi links are never used for the path.
-- The path is the shortest one over LLDP links. In a ring, spanning tree
-  may forward another way, and then the VLAN has to be added on that
-  path too.
-- Apply stops at the first switch that fails. Switches written before it
-  keep the change.
-- Nothing is removed. A port that is an access port in another VLAN is
-  refused, not moved.
-- The tool does not remember which VLANs it made.
+Some of it depends on the Infix version. Finding the whole network from
+one device needs an Infix that reports the management address of its
+LLDP neighbors. With an older one, each device is added by address.
 
-The project file stores device passwords in clear text, mode 0600. The
-UI has no login, so keep it on localhost. Anyone who can open the UI can
-configure the devices and get a shell on them. Requests from other web
-sites are refused.
+## Source
 
-## Layout
-
+    main.go             flags, and starting one of the networks
     internal/restconf   RESTCONF client
-    internal/device     reads identity, YANG modules, interfaces, LLDP
-    internal/topology   builds the graph from LLDP neighbors
-    internal/project    inventory and map layout, saved as JSON
-    internal/vlan       path between two ports and the config along it
-    internal/sim        fake devices for tests and -sim
-    internal/qemu       real Infix virtual machines for -qemu
-    internal/server     HTTP API for the UI, and the SSH console
-    web                 frontend (TypeScript, Cytoscape.js)
+    internal/device     reads one device: ports, neighbors, software,
+                        alarms, and whether its config is saved
+    internal/topology   builds the map from what the devices report
+    internal/vlan       the path between two ends and the config along it
+    internal/project    the devices and the map layout, saved as JSON
+    internal/server     the HTTP API for the UI, and everything that
+                        acts on several devices at once
+    internal/sim        fake devices, for the tests and -sim
+    internal/qemu       real Infix virtual machines, for -qemu
+    web                 the UI, TypeScript with Cytoscape.js and xterm.js
+
+`make test` runs the tests against the fake devices.
