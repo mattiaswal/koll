@@ -140,6 +140,9 @@ The first time, the map is laid out with as few crossing links as
 Koll can find. After that every device stays where it is, and where
 you drag it. Arrange lays the whole map out again.
 
+The side panel grows to fit what it shows and then stays that wide.
+Drag its edge to set the width yourself.
+
 Click a device for its ports, addresses, software and alarms. Click a
 link for what each end reports. With nothing selected, the side panel
 lists the alarms and the IP networks.

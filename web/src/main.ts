@@ -1355,7 +1355,53 @@ function openConsole(node: api.Node) {
 }
 $("#console-close").addEventListener("click", () => closeConsole?.());
 
+// The panel grows to fit what is in it, and then stays that wide. A
+// panel that shrank back every time a narrower thing was shown would
+// move the map with it. The width is remembered between visits. The
+// edge can be dragged to set it by hand, which is also how to make it
+// narrower again.
+let panelWidth = 0;
+try {
+  panelWidth = Number(localStorage.getItem("panel-width")) || 0;
+} catch {
+  // No storage, then the width just lasts as long as the page.
+}
+function setPanelWidth(w: number) {
+  panelWidth = Math.round(Math.max(420, Math.min(w, innerWidth * 0.6)));
+  $("#panel").style.setProperty("--panel-min", `${panelWidth}px`);
+  try {
+    localStorage.setItem("panel-width", String(panelWidth));
+  } catch {
+    // See above.
+  }
+}
+if (panelWidth) setPanelWidth(panelWidth);
+
 function renderPanel() {
+  drawPanel();
+  const w = $("#panel").offsetWidth;
+  if (w > panelWidth) setPanelWidth(w);
+}
+
+$("#grip").addEventListener("pointerdown", (down) => {
+  const grip = down.currentTarget as HTMLElement;
+  grip.setPointerCapture(down.pointerId);
+  grip.classList.add("dragging");
+  const move = (e: PointerEvent) => setPanelWidth(innerWidth - e.clientX);
+  const up = () => {
+    grip.classList.remove("dragging");
+    grip.removeEventListener("pointermove", move);
+    grip.removeEventListener("pointerup", up);
+    // The content may need more than what was asked for.
+    const w = $("#panel").offsetWidth;
+    if (w > panelWidth) setPanelWidth(w);
+  };
+  grip.addEventListener("pointermove", move);
+  grip.addEventListener("pointerup", up);
+  down.preventDefault();
+});
+
+function drawPanel() {
   const panel = $("#panel");
   panel.replaceChildren();
   $("#vlan").hidden = vlan !== null;
