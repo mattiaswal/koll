@@ -1167,7 +1167,7 @@ function openUpgrade() {
   };
   const row = el("div", undefined, "row");
   row.append(start, close);
-  const note = el("p", "The canary is upgraded and restarted first. The others are only touched if it comes back on the new software. They then install together and restart together.", "hint");
+  const note = el("p", "The canary is upgraded and restarted first. The others are only touched if it comes back on the new software. They then all install, and restart once every one of them has, the ones furthest from this machine first so that none is cut off before it has been told.", "hint");
   const error = el("p", undefined, "error");
   form.append(wrap("Type of device", type), wrap("Software file", file), wrap("Canary", canary), note, row, error);
   form.onsubmit = async (e) => {

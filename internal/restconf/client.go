@@ -167,6 +167,12 @@ func decode(data []byte, out any) error {
 	return json.Unmarshal(data, out)
 }
 
+// SetTimeout changes how long one request may take. The default suits
+// reading a device for the map. An upgrade is worth waiting longer for.
+func (c *Client) SetTimeout(d time.Duration) {
+	c.hc.Timeout = d
+}
+
 // Fetch reads a file from the device outside the RESTCONF API, such as
 // a YANG model. The path is from the root of the server.
 func (c *Client) Fetch(ctx context.Context, path string) ([]byte, error) {

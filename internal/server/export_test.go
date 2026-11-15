@@ -12,10 +12,10 @@ func (s *Server) PollAlarmsOnce(ctx context.Context) { s.pollAlarmsOnce(ctx) }
 // which install and restart in a fraction of a second. It returns a
 // function that puts the real ones back.
 func FastUpgrades() func() {
-	poll, start, install, boot := upgradePoll, upgradeStartLimit, upgradeInstallTime, upgradeBootTime
-	upgradePoll, upgradeStartLimit, upgradeInstallTime, upgradeBootTime =
-		10*time.Millisecond, 2*time.Second, 5*time.Second, 5*time.Second
+	poll, start, install, boot, resend := upgradePoll, upgradeStartLimit, upgradeInstallTime, upgradeBootTime, upgradeResend
+	upgradePoll, upgradeStartLimit, upgradeInstallTime, upgradeBootTime, upgradeResend =
+		10*time.Millisecond, 2*time.Second, 5*time.Second, 5*time.Second, 100*time.Millisecond
 	return func() {
-		upgradePoll, upgradeStartLimit, upgradeInstallTime, upgradeBootTime = poll, start, install, boot
+		upgradePoll, upgradeStartLimit, upgradeInstallTime, upgradeBootTime, upgradeResend = poll, start, install, boot, resend
 	}
 }

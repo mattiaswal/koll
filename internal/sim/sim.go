@@ -42,6 +42,9 @@ type Device struct {
 	// FailBoot makes the device come back on its old software after
 	// a restart.
 	FailBoot bool
+	// DropRestarts is how many restart requests the device does not
+	// act on, as when the request never reaches it.
+	DropRestarts int
 	// Modules overrides the YANG module list.
 	Modules []string
 
@@ -630,6 +633,11 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/ietf-system:system-restart":
+		if d.DropRestarts > 0 {
+			d.DropRestarts--
+			fail(w, http.StatusServiceUnavailable, "operation-failed", "request lost")
+			return
+		}
 		d.restart()
 		w.WriteHeader(http.StatusNoContent)
 		return

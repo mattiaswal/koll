@@ -137,9 +137,13 @@ same type when they report the same software compatibility, such as
 The canary goes through the whole upgrade alone first: it installs the
 file, restarts, and has to come back running the new software. If it
 does not, the upgrade stops and no other device is touched. If it does,
-the others install the file, four at a time, and then restart together
-to keep the outage short. One of them failing does not hold back the
-rest.
+the others install the file, four at a time. When all of them have, they
+are restarted in one go to keep the outage short, but in order: the
+ones furthest from this machine first. A device that others are reached
+through must not go down before they have been told to restart. The
+order comes from the map, counting links from where this machine is on
+it. If a device still answers on its old run afterwards, the restart is
+asked for again. One device failing does not hold back the rest.
 
 The devices fetch the file themselves over HTTP, from this machine on
 the address that faces them, on a port opened for the upgrade and

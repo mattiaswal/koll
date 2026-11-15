@@ -20,6 +20,7 @@ import (
 	"github.com/mattiaswal/koll/internal/device"
 	"github.com/mattiaswal/koll/internal/project"
 	"github.com/mattiaswal/koll/internal/restconf"
+	"github.com/mattiaswal/koll/internal/topology"
 )
 
 // How long each stage of an upgrade may take. They are variables so the
@@ -29,6 +30,8 @@ var (
 	upgradeStartLimit  = 2 * time.Minute  // from the request until the device shows it is installing
 	upgradeInstallTime = 30 * time.Minute // download and write
 	upgradeBootTime    = 10 * time.Minute // restart until it answers again
+	upgradeResend      = 45 * time.Second // before a restart that did not happen is asked for again
+	upgradeTimeout     = 45 * time.Second // one request to a device during an upgrade
 )
 
 // UpgradeDevice is the progress of one device in an upgrade.
@@ -269,18 +272,35 @@ func (s *Server) runUpgrade(u *Upgrade) {
 	}
 	wg.Wait()
 
-	// Then restart them together, to keep the outage short.
+	// Then restart them, all in one go to keep the outage short, but
+	// in order: the ones furthest from this machine first. A device
+	// that the others are reached through must not go down before
+	// they have been told to restart, or they never are.
 	u.mu.Lock()
 	u.State = "restarting"
 	u.mu.Unlock()
-	for _, d := range rest {
-		if d.State != "installed" {
-			continue
+	var pending []*pendingRestart
+	var mu sync.Mutex
+	for _, tier := range s.restartOrder(rest) {
+		for _, d := range tier {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if p := s.requestRestart(ctx, u, d); p != nil {
+					mu.Lock()
+					pending = append(pending, p)
+					mu.Unlock()
+				}
+			}()
 		}
+		// The next tier waits until this one has been told.
+		wg.Wait()
+	}
+	for _, p := range pending {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			s.restart(ctx, u, d)
+			s.awaitRestart(ctx, u, p)
 		}()
 	}
 	wg.Wait()
@@ -302,20 +322,127 @@ func (s *Server) client(d project.Device) *restconf.Client {
 	return restconf.New(d.Address, d.Username, d.Password, d.VerifyTLS)
 }
 
+// readSoftware reads the software state, and tries a few times. A
+// device that is busy or far away over a poor link can miss one answer,
+// and that is no reason to give up on upgrading it.
+func readSoftware(ctx context.Context, c *restconf.Client) (*device.Software, error) {
+	var err error
+	for try := 0; try < 3; try++ {
+		if try > 0 {
+			time.Sleep(upgradePoll)
+		}
+		var sw *device.Software
+		if sw, err = device.ReadSoftware(ctx, c); err == nil {
+			if sw == nil {
+				return nil, fmt.Errorf("the device reports no software state")
+			}
+			return sw, nil
+		}
+	}
+	return nil, fmt.Errorf("no answer in three tries: %w", err)
+}
+
+// origin is where this machine is on the map, when it is there: an
+// unmanaged node that has one of this machine's addresses or its name.
+// Origin overrides it.
+func (s *Server) origin(g *topology.Graph) []string {
+	if s.Origin != "" {
+		return []string{s.Origin}
+	}
+	mine := map[string]bool{}
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok && !ipn.IP.IsLoopback() {
+				mine[ipn.IP.String()] = true
+			}
+		}
+	}
+	host, _ := os.Hostname()
+	host, _, _ = strings.Cut(host, ".")
+	var out []string
+	for _, n := range g.Nodes {
+		if n.Managed {
+			continue
+		}
+		name, _, _ := strings.Cut(n.Label, ".")
+		if mine[strings.Trim(n.Address, "[]")] || (host != "" && strings.EqualFold(name, host)) {
+			out = append(out, n.ID)
+		}
+	}
+	return out
+}
+
+// restartOrder puts the devices in tiers by how many links they are
+// from this machine, the furthest first. Devices in one tier can be
+// restarted at the same time. When this machine is not on the map, or a
+// device is not connected to it there, nothing is known about what is
+// behind what, and those devices go in the first tier. A restart that
+// then does not get through is asked for again, see awaitRestart.
+func (s *Server) restartOrder(devs []*UpgradeDevice) [][]*UpgradeDevice {
+	g := s.topology().Graph
+	dist := map[string]int{}
+	queue := s.origin(g)
+	for _, id := range queue {
+		dist[id] = 0
+	}
+	for len(queue) > 0 {
+		at := queue[0]
+		queue = queue[1:]
+		for _, l := range g.Links {
+			next := ""
+			switch at {
+			case l.A.Node:
+				next = l.B.Node
+			case l.B.Node:
+				next = l.A.Node
+			}
+			if _, seen := dist[next]; next == "" || seen {
+				continue
+			}
+			dist[next] = dist[at] + 1
+			queue = append(queue, next)
+		}
+	}
+	const unknown = 1 << 30
+	by := map[int][]*UpgradeDevice{}
+	var keys []int
+	for _, d := range devs {
+		if d.State != "installed" {
+			continue
+		}
+		k, ok := dist[d.ID]
+		if !ok {
+			k = unknown
+		}
+		if by[k] == nil {
+			keys = append(keys, k)
+		}
+		by[k] = append(by[k], d)
+	}
+	slices.Sort(keys)
+	slices.Reverse(keys)
+	var out [][]*UpgradeDevice
+	for _, k := range keys {
+		out = append(out, by[k])
+	}
+	return out
+}
+
 // installOn has one device fetch the file and write it to its spare
 // slot. It reports whether the device is ready to restart into it.
 func (s *Server) installOn(ctx context.Context, u *Upgrade, ud *UpgradeDevice) bool {
 	d := u.devs[ud.ID]
 	c := s.client(d)
+	c.SetTimeout(upgradeTimeout)
 	failed := func(format string, a ...any) bool {
 		u.set(ud, func() { ud.State, ud.Error = "failed", fmt.Sprintf(format, a...) })
 		return false
 	}
 	u.set(ud, func() { ud.State, ud.Message = "installing", "starting" })
 
-	before, err := device.ReadSoftware(ctx, c)
-	if err != nil || before == nil {
-		return failed("could not read the software state: %v", err)
+	before, err := readSoftware(ctx, c)
+	if err != nil {
+		return failed("could not read the software state, nothing was installed: %v", err)
 	}
 	link, err := s.serve(u, d)
 	if err != nil {
@@ -387,28 +514,60 @@ func (s *Server) installOn(ctx context.Context, u *Upgrade, ud *UpgradeDevice) b
 // restart boots the device into what was installed and checks that it
 // comes back running from the slot that is first in the boot order.
 func (s *Server) restart(ctx context.Context, u *Upgrade, ud *UpgradeDevice) {
+	if p := s.requestRestart(ctx, u, ud); p != nil {
+		s.awaitRestart(ctx, u, p)
+	}
+}
+
+// pendingRestart is a device that has been told to restart.
+type pendingRestart struct {
+	ud     *UpgradeDevice
+	before *device.Software
+	sent   time.Time
+	// answered is whether the device acknowledged the request. A
+	// device that is going down often does not, so this only says
+	// when to be suspicious.
+	answered bool
+}
+
+// requestRestart tells the device to restart. It returns nil when the
+// device could not even be read first, and has then marked it failed.
+func (s *Server) requestRestart(ctx context.Context, u *Upgrade, ud *UpgradeDevice) *pendingRestart {
 	d := u.devs[ud.ID]
 	c := s.client(d)
+	c.SetTimeout(upgradeTimeout)
+	before, err := readSoftware(ctx, c)
+	if err != nil {
+		u.set(ud, func() {
+			ud.State, ud.Error = "failed", fmt.Sprintf("could not read the software state before the restart, it was not restarted: %v", err)
+		})
+		return nil
+	}
+	u.set(ud, func() { ud.State, ud.Message = "restarting", "restarting" })
+	err = c.RPC(ctx, "ietf-system:system-restart", nil, nil)
+	return &pendingRestart{ud: ud, before: before, sent: time.Now(), answered: err == nil}
+}
+
+// awaitRestart waits for the device to come back and checks what it
+// runs. Whether it restarted shows in its boot time. A device that
+// answers with the boot time it had is still on its old run: the
+// request did not reach it, usually because something between it and
+// this machine went down first. It is then asked again.
+func (s *Server) awaitRestart(ctx context.Context, u *Upgrade, p *pendingRestart) {
+	ud, before := p.ud, p.before
+	d := u.devs[ud.ID]
 	failed := func(format string, a ...any) {
 		u.set(ud, func() { ud.State, ud.Error = "failed", fmt.Sprintf(format, a...) })
 	}
-	before, err := device.ReadSoftware(ctx, c)
-	if err != nil || before == nil {
-		failed("could not read the software state before the restart: %v", err)
-		return
-	}
-	u.set(ud, func() { ud.State, ud.Message = "restarting", "restarting" })
-	// The answer to this request may never come, the device is going
-	// down. Whether it restarted shows in its boot time.
-	c.RPC(ctx, "ietf-system:system-restart", nil, nil)
-
 	start := time.Now()
 	down := false
+	resent := 0
 	for time.Since(start) < upgradeBootTime {
 		time.Sleep(upgradePoll)
 		// A new client each time. The old connection died with the
 		// restart.
-		sw, err := device.ReadSoftware(ctx, s.client(d))
+		c := s.client(d)
+		sw, err := device.ReadSoftware(ctx, c)
 		if err != nil || sw == nil {
 			down = true
 			continue
@@ -416,6 +575,12 @@ func (s *Server) restart(ctx context.Context, u *Upgrade, ud *UpgradeDevice) {
 		// The boot time tells a restart apart from a device that just
 		// kept answering. Without one, having been away has to do.
 		if sw.BootTime == before.BootTime && (sw.BootTime != "" || !down) {
+			if sw.BootTime != "" && resent < 5 && (!p.answered || time.Since(p.sent) > upgradeResend) {
+				resent++
+				u.set(ud, func() { ud.Message = "restarting, asked again" })
+				err := c.RPC(ctx, "ietf-system:system-restart", nil, nil)
+				p.sent, p.answered = time.Now(), err == nil
+			}
 			continue
 		}
 		if len(sw.BootOrder) == 0 || sw.Booted == "" {

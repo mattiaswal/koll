@@ -56,6 +56,13 @@ func (d *Device) Booted() (slot, version string) {
 	return d.sw.booted, d.sw.versions[d.sw.booted]
 }
 
+// BootTime is when the device last started.
+func (d *Device) BootTime() time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.sw.bootTime
+}
+
 func (d *Device) softwareState() obj {
 	sw := d.sw
 	installer := obj{"operation": sw.operation, "progress": obj{"percentage": sw.percent, "message": sw.message}}

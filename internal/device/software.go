@@ -2,6 +2,7 @@ package device
 
 import (
 	"context"
+	"errors"
 
 	"github.com/mattiaswal/koll/internal/restconf"
 )
@@ -63,7 +64,16 @@ func ReadSoftware(ctx context.Context, c *restconf.Client) (*Software, error) {
 			} `json:"infix-system:software"`
 		} `json:"ietf-system:system-state"`
 	}
-	if err := c.GetOper(ctx, "ietf-system:system-state", &st); err != nil {
+	// Only the boot time and the software state are asked for. The
+	// whole system state also has the status of every service and more,
+	// which a small device takes long to put together. A server that
+	// does not know the fields filter is asked for all of it.
+	err := c.GetOper(ctx, "ietf-system:system-state?fields=clock/boot-datetime;infix-system:software", &st)
+	var refused *restconf.Error
+	if errors.As(err, &refused) && !restconf.IsNotFound(err) {
+		err = c.GetOper(ctx, "ietf-system:system-state", &st)
+	}
+	if err != nil {
 		if restconf.IsNotFound(err) {
 			return nil, nil
 		}

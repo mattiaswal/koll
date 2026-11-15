@@ -33,6 +33,10 @@ type Server struct {
 	// LocalAddr gives the address of this machine that a device can
 	// reach it on, for the device to fetch an upgrade file from.
 	LocalAddr func(address string) (string, error)
+	// Origin is the map node this machine is at, for working out
+	// which devices are behind which. Empty means find it: the
+	// unmanaged node with one of this machine's addresses or its name.
+	Origin string
 
 	mu      sync.Mutex
 	probes  map[string]probe
