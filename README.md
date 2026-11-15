@@ -151,8 +151,9 @@ written.
 ## Alarms
 
 The active alarms of every device are read with the rest. A device with
-alarms has a line under its name on the map saying how many, and its
-name is in the colour of the worst one. The top bar counts the devices
+alarms glows on the map in the colour of its worst alarm, from red for
+critical over orange and amber to yellow for a warning, and has a line
+under its name saying how many. The top bar counts the devices
 with alarms. With nothing selected, the side panel lists them, worst
 first, and a click goes to the device, where each alarm is listed with
 its severity, text and time.

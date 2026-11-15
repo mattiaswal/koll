@@ -181,6 +181,12 @@ func Lab() *Network {
 	sw["core2"].Addr("e8", "192.168.100.2/30")
 	sw["core1"].Addr("e7", "203.0.113.2/29")
 
+	// A few alarms of their own, besides the ones every switch has
+	// for its ports without link.
+	sw["core2"].Alarms = map[string]string{"critical": "Power supply 2 failed"}
+	sw["dist2"].Alarms = map[string]string{"minor": "Software update available"}
+	sw["access1"].Alarms = map[string]string{"warning": "Temperature above normal"}
+
 	n.Host("pc1", sw["access1"], "e5")
 	n.Host("pc2", sw["access2"], "e5")
 	n.Host("camera1", sw["access3"], "e5")

@@ -17,7 +17,8 @@ const alarmNodes = () => topo.nodes.filter((n) => n.info?.alarms?.length);
 
 function alarmClass(n: api.Node) {
   const worst = n.info?.alarms?.[0];
-  return !worst ? "" : severe(worst.severity) ? "alarm-bad" : "alarm-warn";
+  if (!worst) return "";
+  return ["critical", "major", "minor", "warning"].includes(worst.severity) ? `alarm-${worst.severity}` : "alarm-indeterminate";
 }
 
 // alarmLabel is the line under a device on the map that says it has
@@ -92,7 +93,7 @@ let vlan: VlanDraft | null = null;
 
 const cy = cytoscape({
   container: $("#map"),
-  minZoom: 0.3,
+  minZoom: 0.1,
   maxZoom: 2.5,
 });
 
@@ -111,6 +112,9 @@ new ResizeObserver(() => {
   if (autoView && cy.nodes().nonempty()) fitView();
   else cy.resize();
 }).observe($("#map"));
+
+// For looking at the map from the browser console.
+(window as unknown as { cy: cytoscape.Core }).cy = cy;
 
 function applyStyle() {
   cy.style([
@@ -154,15 +158,24 @@ function applyStyle() {
         "underlay-shape": "round-rectangle",
       },
     },
+    // A device with alarms glows in the colour of its worst alarm.
+    // What the user is doing right now, a path or a picked network,
+    // takes over the glow while it lasts.
+    ...(["indeterminate", "warning", "minor", "major", "critical"].map((sev) => ({
+      selector: `node.alarm-${sev}`,
+      style: {
+        "underlay-color": css(`--sev-${sev}`),
+        "underlay-opacity": 0.6,
+        "underlay-padding": 9,
+        "underlay-shape": "round-rectangle",
+      },
+    })) as cytoscape.StylesheetJsonBlock[]),
     { selector: "node.infix.error", style: { "underlay-color": css("--bad"), "underlay-opacity": 0.45 } },
     { selector: "node.infix.net", style: { "underlay-color": css("--ok"), "underlay-opacity": 0.45 } },
     { selector: "node.infix.path", style: { "underlay-color": css("--accent"), "underlay-opacity": 0.55 } },
-    // A frame, so a selected device still shows its glow.
     // Running config that is not saved to startup.
-    // A device with alarms has its name in the colour of the worst one.
-    { selector: "node.alarm-warn", style: { color: css("--warn") } },
-    { selector: "node.alarm-bad", style: { color: css("--bad") } },
     { selector: "node.unsaved", style: { "border-width": 3, "border-color": css("--warn"), "border-style": "dashed" } },
+    // A frame, so a selected device still shows its glow.
     { selector: "node.infix:selected", style: { "border-width": 3, "border-color": css("--text") } },
     {
       selector: "edge",
@@ -278,6 +291,8 @@ function render(t: api.Topology) {
   markNet();
   markPath();
   renderPanel();
+  // The counts in the top bar follow what was just read.
+  showStatus();
 }
 
 // markPath highlights the picked ends, and the switches and links
