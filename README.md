@@ -1,16 +1,18 @@
 # Koll
 
-Koll shows a network of switches as one map and lets you change it
-as one thing. You point at the two ends of what you want, and the
-switches in between are worked out and configured for you.
+Koll shows a network of RESTCONF devices as one map and lets you
+change it as one thing. You point at the two ends of what you want, and
+the switches in between are worked out and configured for you.
 
 The name is Swedish. To "ha koll" on something is to keep an eye on it
 and have it under control. Koll asks every device who its neighbors are,
 over LLDP, and that is how it finds the network. Then it goes in over
 RESTCONF and changes things. The command is `koll`.
 
-It talks RESTCONF to the devices and is built for
-[Infix](https://github.com/kernelkit/infix).
+It works with any device that speaks RESTCONF and has the standard
+models. Setting up VLANs and upgrading software is so far only done for
+[Infix](https://github.com/kernelkit/infix), see
+[How it talks to the devices](#how-it-talks-to-the-devices).
 
 ![Koll with a VLAN being planned between two hosts](doc/overview.png)
 
@@ -132,7 +134,8 @@ only found on real Infix, so what works here is not proof.
 
 ## The map
 
-Infix devices are drawn as Jack. Other managed devices are a plain box.
+Infix devices are drawn as Jack, the Infix penguin. Other managed
+devices are a plain box.
 A device that is only seen through a neighbor, such as a PC or a switch
 nobody has added, is a dashed box.
 
