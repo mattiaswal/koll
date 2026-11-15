@@ -1,4 +1,5 @@
 import cytoscape from "cytoscape";
+import fcose from "cytoscape-fcose";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -127,6 +128,8 @@ interface VlanDraft {
 }
 let vlan: VlanDraft | null = null;
 
+cytoscape.use(fcose);
+
 const cy = cytoscape({
   container: $("#map"),
   minZoom: 0.1,
@@ -150,7 +153,7 @@ new ResizeObserver(() => {
 }).observe($("#map"));
 
 // For looking at the map from the browser console.
-(window as unknown as { cy: cytoscape.Core }).cy = cy;
+Object.assign(window, { cy, crossings });
 
 function applyStyle() {
   cy.style([
@@ -298,21 +301,7 @@ function render(t: api.Topology) {
   });
 
   if (auto && t.nodes.length > 0) {
-    cy.layout({
-      name: "cose",
-      animate: false,
-      padding: 60,
-      // All nodes start in one spot, so they have to be spread out
-      // first or the result keeps some of them on top of each other.
-      randomize: true,
-      numIter: 3000,
-      idealEdgeLength: () => 180,
-      nodeRepulsion: () => 600000,
-      nodeOverlap: 40,
-      nodeDimensionsIncludeLabels: true,
-    } as cytoscape.LayoutOptions).run();
-    fitView();
-    persist(cy.nodes());
+    arrange();
   } else if (fresh.length > 0 || first) {
     fitView();
     persist(cy.nodes().filter((n) => fresh.some((f) => f.id === n.id())));
@@ -351,13 +340,78 @@ function markPath() {
   });
 }
 
-// Only managed devices have stable IDs worth saving a position for.
+// persist saves where nodes are. That goes for the hosts and other
+// unmanaged neighbors too. They are known by their MAC address, which
+// stays the same, and without a saved place they would land somewhere
+// new on every reload.
 function persist(nodes: cytoscape.NodeCollection) {
   const out: Record<string, api.Pos> = {};
-  nodes.forEach((n) => {
-    if (!n.hasClass("unmanaged")) out[n.id()] = { ...n.position() };
-  });
+  nodes.forEach((n) => void (out[n.id()] = { ...n.position() }));
   if (Object.keys(out).length > 0) api.saveLayout(out).catch(showError);
+}
+
+// crossings counts the pairs of links that cross each other, which is
+// what makes a map hard to read. Links that share a device meet there
+// and do not count.
+function crossings() {
+  const segs = cy.edges().map((e) => ({ a: e.source().id(), b: e.target().id(), p: e.source().position(), q: e.target().position() }));
+  const side = (p: api.Pos, q: api.Pos, r: api.Pos) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+  let n = 0;
+  for (let i = 0; i < segs.length; i++) {
+    for (let j = i + 1; j < segs.length; j++) {
+      const s = segs[i], t = segs[j];
+      if (s.a === t.a || s.a === t.b || s.b === t.a || s.b === t.b) continue;
+      if (side(s.p, s.q, t.p) !== side(s.p, s.q, t.q) && side(t.p, t.q, s.p) !== side(t.p, t.q, s.q)) n++;
+    }
+  }
+  return n;
+}
+
+// arrange lays the whole map out. One run of a layout can come out
+// tangled, so it is run a number of times from different starts, and
+// the result with the fewest crossing links is kept. Among equals, the
+// one with the most even link lengths wins, since that looks tidiest.
+function arrange() {
+  if (cy.nodes().empty()) return;
+  const run = (randomize: boolean) =>
+    cy
+      .layout({
+        name: "fcose",
+        quality: "proof",
+        randomize,
+        animate: false,
+        fit: false,
+        nodeDimensionsIncludeLabels: true,
+        idealEdgeLength: () => 170,
+        nodeRepulsion: () => 30000,
+        nodeSeparation: 130,
+        edgeElasticity: () => 0.3,
+        numIter: 5000,
+      } as cytoscape.LayoutOptions)
+      .run();
+  const uneven = () => {
+    const len = cy.edges().map((e) => Math.hypot(e.source().position().x - e.target().position().x, e.source().position().y - e.target().position().y));
+    const mean = len.reduce((a, b) => a + b, 0) / (len.length || 1);
+    return len.reduce((a, b) => a + (b - mean) ** 2, 0) / (len.length || 1) / (mean * mean || 1);
+  };
+
+  let best: { cross: number; uneven: number; pos: Map<string, api.Pos> } | null = null;
+  const size = 200 * Math.sqrt(cy.nodes().length);
+  for (let attempt = 0; attempt < 12; attempt++) {
+    if (attempt === 0) {
+      run(true); // the layout's own start
+    } else {
+      // A start of its own, and the layout takes it from there.
+      cy.nodes().forEach((n) => void n.position({ x: Math.random() * size, y: Math.random() * size }));
+      run(false);
+    }
+    const got = { cross: crossings(), uneven: uneven(), pos: new Map<string, api.Pos>() };
+    cy.nodes().forEach((n) => void got.pos.set(n.id(), { ...n.position() }));
+    if (!best || got.cross < best.cross || (got.cross === best.cross && got.uneven < best.uneven)) best = got;
+  }
+  cy.nodes().forEach((n) => void n.position(best!.pos.get(n.id())!));
+  fitView();
+  persist(cy.nodes());
 }
 
 cy.on("dragfree", "node", (e) => persist(e.target));
@@ -1527,6 +1581,7 @@ $<HTMLFormElement>("#add").addEventListener("submit", (e) => {
   ).then(() => (form.elements.namedItem("address") as HTMLInputElement).value = "");
 });
 $("#refresh").addEventListener("click", () => run(api.refresh));
+$("#arrange").addEventListener("click", arrange);
 $<HTMLButtonElement>("#backup").addEventListener("click", async (e) => {
   const btn = e.currentTarget as HTMLButtonElement;
   const s = $("#status");

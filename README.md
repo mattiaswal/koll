@@ -136,6 +136,10 @@ Infix devices are drawn as Jack. Other managed devices are a plain box.
 A device that is only seen through a neighbor, such as a PC or a switch
 nobody has added, is a dashed box.
 
+The first time, the map is laid out with as few crossing links as
+Koll can find. After that every device stays where it is, and where
+you drag it. Arrange lays the whole map out again.
+
 Click a device for its ports, addresses, software and alarms. Click a
 link for what each end reports. With nothing selected, the side panel
 lists the alarms and the IP networks.
