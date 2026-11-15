@@ -158,6 +158,13 @@ with alarms. With nothing selected, the side panel lists them, worst
 first, and a click goes to the device, where each alarm is listed with
 its severity, text and time.
 
+Alarms are kept current while a page is open. Every ten seconds each
+device is asked when its alarm list last changed and how many alarms it
+has, which is one small request, and the alarms are read again only
+where that answer is new. `-alarm-poll` sets the interval, and 0 turns
+it off. Everything else on the map is only read on Refresh and after a
+change made with the tool.
+
 This is the standard `ietf-alarms` model, which Infix has. Infix raises
 an alarm for every port that is switched on and has no link, so a
 switch with unused ports always has alarms until those ports are

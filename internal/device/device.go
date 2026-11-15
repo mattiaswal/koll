@@ -44,6 +44,9 @@ type Info struct {
 	Config string `json:"config,omitempty"`
 	// Alarms is the active alarms, worst first.
 	Alarms []Alarm `json:"alarms,omitempty"`
+	// HasAlarms is set for a device with the alarm model, whether it
+	// has any alarms right now or not.
+	HasAlarms bool `json:"-"`
 }
 
 type Interface struct {
@@ -344,6 +347,7 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 	info.Software, _ = ReadSoftware(ctx, c)
 	info.Config = configState(ctx, c)
 	if mods["ietf-alarms"] {
+		info.HasAlarms = true
 		info.Alarms, _ = ReadAlarms(ctx, c)
 	}
 

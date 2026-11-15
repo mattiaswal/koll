@@ -24,6 +24,7 @@ func main() {
 	file := flag.String("project", "network.json", "project file")
 	fake := flag.Bool("sim", false, "run against built-in fake devices, without a project file")
 	image := flag.String("qemu", "", "run against Infix virtual machines booted from the release in this `directory`, without a project file")
+	alarmPoll := flag.Duration("alarm-poll", 10*time.Second, "how often to look for changed alarms while a page is open, 0 for never")
 	bridge := flag.String("qemu-bridge", "virbr0", "host bridge for the management ports of the virtual machines")
 	flag.Parse()
 
@@ -141,6 +142,10 @@ func main() {
 		log.Printf("%d devices could not be reached by following LLDP and were added by their known addresses. Older Infix reports its neighbors without a management address.", missing)
 		s.ProbeAll(ctx)
 	}()
+
+	if *alarmPoll > 0 {
+		go s.PollAlarms(context.Background(), *alarmPoll)
+	}
 
 	log.Printf("serving on http://%s", *listen)
 	err = http.ListenAndServe(*listen, s)

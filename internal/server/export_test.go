@@ -1,6 +1,12 @@
 package server
 
-import "time"
+import (
+	"context"
+	"time"
+)
+
+// PollAlarmsOnce is one round of the alarm poll.
+func (s *Server) PollAlarmsOnce(ctx context.Context) { s.pollAlarmsOnce(ctx) }
 
 // FastUpgrades shortens the waits of an upgrade for the fake devices,
 // which install and restart in a fraction of a second. It returns a

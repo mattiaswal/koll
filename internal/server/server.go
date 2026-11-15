@@ -37,6 +37,8 @@ type Server struct {
 	mu      sync.Mutex
 	probes  map[string]probe
 	upgrade *Upgrade // the latest upgrade, running or finished
+
+	alarms alarmPoll
 }
 
 // New returns the API handler. ui is the built web frontend.
@@ -48,6 +50,8 @@ func New(proj *project.Project, ui fs.FS) *Server {
 	s.mux.HandleFunc("DELETE /api/devices/{id}", s.removeDevice)
 	s.mux.HandleFunc("PUT /api/layout", s.putLayout)
 	s.mux.HandleFunc("GET /api/console/{id}", s.console)
+	s.alarms.stamps, s.alarms.clients = map[string]string{}, map[string]*restconf.Client{}
+	s.mux.HandleFunc("GET /api/alarms", s.getAlarms)
 	s.mux.HandleFunc("GET /api/backup", s.backup)
 	s.mux.HandleFunc("POST /api/save", s.saveConfig)
 	s.mux.HandleFunc("POST /api/network/plan", s.previewNetwork)

@@ -28,6 +28,42 @@ function alarmLabel(n: api.Node) {
   return count ? [`\u26a0 ${count} ${count === 1 ? "alarm" : "alarms"}`] : [];
 }
 
+// The alarms are kept current between refreshes. The server looks for
+// changes on the devices, and this asks the server. Only what shows
+// alarms is redrawn: the glow and the line under each device, the count
+// in the top bar and, unless the user is in the middle of something
+// there, the side panel.
+let alarmSeq = -1;
+async function followAlarms() {
+  if (document.hidden) return;
+  let r;
+  try {
+    r = await api.getAlarms();
+  } catch {
+    return; // the server is away, the next round may do better
+  }
+  if (r.seq === alarmSeq) return;
+  const first = alarmSeq < 0;
+  alarmSeq = r.seq;
+  if (first) return; // what is on the page was read a moment ago
+  for (const n of topo.nodes) {
+    if (!n.info || !(n.id in r.alarms)) continue;
+    n.info.alarms = r.alarms[n.id];
+    const node = cy.getElementById(n.id);
+    node.removeClass("alarm-critical alarm-major alarm-minor alarm-warning alarm-indeterminate");
+    const cls = alarmClass(n);
+    if (cls) node.addClass(cls);
+    node.data("label", [n.label, ...netLabel(n.id), ...alarmLabel(n)].join("\n"));
+  }
+  showStatus();
+  // Redrawing the panel would take the cursor out of a field the user
+  // is typing in, and close a menu that is open.
+  const busy = document.activeElement?.closest("#panel input, #panel select, #panel textarea");
+  if (!busy) renderPanel();
+}
+setInterval(followAlarms, 5000);
+document.addEventListener("visibilitychange", followAlarms);
+
 // netLabel is the lines under a device name on the map: its IPv4
 // addresses with prefix length, cut short when there are many.
 function netLabel(id: string) {

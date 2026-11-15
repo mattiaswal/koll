@@ -3,6 +3,7 @@
 package sim
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -270,7 +271,7 @@ func (d *Device) oper(node string) (any, bool) {
 	}
 
 	switch node {
-	case "ietf-alarms:alarms":
+	case "ietf-alarms:alarms", "ietf-alarms:alarms/alarm-list":
 		if !has("ietf-alarms") {
 			return nil, false
 		}
@@ -296,7 +297,17 @@ func (d *Device) oper(node string) (any, bool) {
 				"perceived-severity": sev, "alarm-text": text,
 			})
 		}
-		return obj{"alarm-list": obj{"number-of-alarms": len(alarms), "alarm": alarms}}, true
+		// The list says when it last changed. Here that is a mark that
+		// is different whenever the alarms are.
+		mark := ""
+		for _, a := range alarms {
+			mark += fmt.Sprint(a["resource"], a["perceived-severity"], a["alarm-text"], ";")
+		}
+		changed := fmt.Sprintf("%x", sha256.Sum256([]byte(mark)))[:16]
+		if node == "ietf-alarms:alarms/alarm-list" {
+			return obj{"number-of-alarms": len(alarms), "last-changed": changed}, true
+		}
+		return obj{"alarm-list": obj{"number-of-alarms": len(alarms), "last-changed": changed, "alarm": alarms}}, true
 
 	case "ietf-system:system-state":
 		return d.softwareState(), true
