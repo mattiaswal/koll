@@ -231,6 +231,39 @@ func TestStationsAreNotNeighbors(t *testing.T) {
 	}
 }
 
+// Two mesh points know each other from the radio, with both ends. LLDP
+// knows the same link from one end only: jaffa heard tauri on backhaul,
+// but the port ID tauri sends is the MAC its bridge and VLAN interfaces
+// share, so it names no port, and tauri has not heard jaffa. That is
+// one link, not two.
+func TestOneEndedLLDPOnWifiLink(t *testing.T) {
+	const jaffaMAC, tauriMAC, tauriBridge = "12:13:37:13:37:99", "22:13:37:13:37:99", "02:00:00:b0:03:00"
+	mesh := func(mac, peer string) *device.Wifi {
+		return &device.Wifi{Mode: "mesh-point", SSID: "backhaul", Peers: []device.WifiPeer{{MAC: peer, Radio: device.Radio{Signal: -74}}}}
+	}
+	jaffa := topology.Device{ID: "jaffa", Info: &device.Info{
+		Hostname:   "jaffa",
+		Interfaces: []device.Interface{{Name: "backhaul", Type: "wifi", MAC: jaffaMAC, Wifi: mesh(jaffaMAC, tauriMAC)}},
+		Neighbors:  []device.Neighbor{{LocalPort: "backhaul", ChassisID: tauriBridge, PortID: tauriBridge}},
+	}}
+	tauri := topology.Device{ID: "tauri", Info: &device.Info{
+		Hostname: "tauri",
+		Interfaces: []device.Interface{
+			{Name: "backhaul", Type: "wifi", MAC: tauriMAC, Wifi: mesh(tauriMAC, jaffaMAC)},
+			{Name: "br0", Type: "bridge", MAC: tauriBridge},
+			{Name: "home", Type: "vlan", MAC: tauriBridge},
+		},
+	}}
+	g := topology.Build([]topology.Device{jaffa, tauri})
+	if len(g.Links) != 1 {
+		t.Fatalf("got %d links, want 1: %+v", len(g.Links), g.Links)
+	}
+	l := g.Links[0]
+	if l.Wifi == nil || l.Wifi.Kind != "mesh" || l.A.Port != "backhaul" || l.B.Port != "backhaul" {
+		t.Fatalf("unexpected link %+v", l)
+	}
+}
+
 // A VLAN that only one end has does not pass the link and is flagged.
 func TestLinkVLANMismatch(t *testing.T) {
 	sw := func(name, peer string, vlans ...device.PortVLAN) topology.Device {

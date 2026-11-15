@@ -374,6 +374,29 @@ func Build(devs []Device) *Graph {
 		}
 	}
 
+	// LLDP can know a link from one end only: the port it heard the
+	// neighbor on, but not which port that is on the neighbor. When
+	// the radio state has the same link with both ends, the LLDP one
+	// says nothing more and would be drawn as a second link.
+	for k, l := range links {
+		if l.Wifi != nil || (l.A.Port != "" && l.B.Port != "") {
+			continue
+		}
+		known, other := l.A, l.B.Node
+		if known.Port == "" {
+			known, other = l.B, l.A.Node
+		}
+		for _, w := range links {
+			if w.Wifi == nil {
+				continue
+			}
+			if (w.A == known && w.B.Node == other) || (w.B == known && w.A.Node == other) {
+				delete(links, k)
+				break
+			}
+		}
+	}
+
 	ids := make([]string, 0, len(unmanaged))
 	for id := range unmanaged {
 		ids = append(ids, id)
@@ -456,8 +479,13 @@ func resolvePort(peer *device.Info, portID string) string {
 			return i.Name
 		}
 	}
+	// A bridge and the VLAN interfaces on it have a MAC address too,
+	// often that of a member port, but a neighbor is never on them.
 	mac, name := device.NormMAC(portID), ""
 	for _, i := range peer.Interfaces {
+		if i.Type == "bridge" || i.Type == "vlan" || i.Type == "loopback" {
+			continue
+		}
 		if i.MAC != "" && i.MAC == mac {
 			if name != "" {
 				return ""
