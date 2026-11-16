@@ -496,32 +496,54 @@ func TestVLANNotPutIntoEffect(t *testing.T) {
 	}
 }
 
-// Infix cannot turn spanning tree on for a bridge that already has
-// VLANs. A VLAN with redundant links needs it, so that is refused in
-// the plan, with the way out, and not left to fail on the switch.
+// A VLAN with redundant links over bridges that already have VLANs and
+// no spanning tree: spanning tree is turned on for them. Whether a
+// switch can do that is found out by asking it afterwards, not guessed.
 func TestVLANLoopOnBridgeWithoutSTP(t *testing.T) {
-	s, _, ids := demo(t)
+	defer func(d time.Duration) { vlan.VerifyWait = d }(vlan.VerifyWait)
+	vlan.VerifyWait = 200 * time.Millisecond
+	s, n, ids := demo(t)
 	// The ring switches get a bridge with a VLAN, without spanning
 	// tree, by a VLAN on the shortest path.
 	post(t, s, "/api/vlan/apply", request(ids, "dist1", "e5", "dist2", "e5", 40), nil, 200)
-
-	var plan vlan.Plan
-	post(t, s, "/api/vlan/plan", redundant(ids, "dist1", "e6", "dist2", "e6", 41), &plan, 200)
-	if plan.OK {
-		t.Fatal("a loop on bridges without spanning tree was planned")
+	if stp(dev(n, "dist1")) {
+		t.Fatal("spanning tree is on before there is a loop")
 	}
-	found := false
+
+	req := redundant(ids, "dist1", "e6", "dist2", "e6", 41)
+	var plan vlan.Plan
+	post(t, s, "/api/vlan/plan", req, &plan, 200)
+	if !plan.OK {
+		t.Fatalf("refused: %+v", plan.Devices[0])
+	}
 	for _, d := range plan.Devices {
-		if d.Label == "dist1" {
-			found = strings.Contains(d.Error, "cannot turn it on for a bridge that already has VLANs") && strings.Contains(d.Error, "Shortest path only")
+		// A bridge that is there already has ports in use, and they
+		// are disturbed for a moment. That is worth saying.
+		if d.Label == "dist1" && (len(d.Warnings) == 0 || !strings.Contains(strings.Join(d.Changes, " "), "turn on spanning tree")) {
+			t.Errorf("dist1: changes %v, warnings %v", d.Changes, d.Warnings)
 		}
 	}
-	if !found {
-		t.Errorf("dist1 does not say what is wrong: %+v", plan.Devices)
+	var res struct {
+		Results []vlan.Outcome `json:"results"`
 	}
-	// On the shortest path there is no loop, and it goes through.
-	post(t, s, "/api/vlan/plan", request(ids, "dist1", "e6", "dist2", "e6", 41), &plan, 200)
-	if !plan.OK {
-		t.Errorf("shortest path was refused: %+v", plan.Devices)
+	post(t, s, "/api/vlan/apply", req, &res, 200)
+	for _, o := range res.Results {
+		if o.Status != "applied" {
+			t.Errorf("%s: %+v", o.Label, o)
+		}
+	}
+	for _, name := range []string{"dist1", "dist2", "core1", "core2"} {
+		if !stp(dev(n, name)) {
+			t.Errorf("%s does not run spanning tree", name)
+		}
+	}
+
+	// A switch that takes the change and does not act on it is caught.
+	s, n, ids = demo(t)
+	post(t, s, "/api/vlan/apply", request(ids, "dist1", "e5", "dist2", "e5", 40), nil, 200)
+	dev(n, "dist1").StuckDataplane = true
+	post(t, s, "/api/vlan/apply", redundant(ids, "dist1", "e5", "dist2", "e5", 40), &res, 200)
+	if o := res.Results[0]; o.Label != "dist1" || o.Status != "failed" || !strings.Contains(o.Error, "did not put it into effect") {
+		t.Errorf("stuck switch: %+v", o)
 	}
 }

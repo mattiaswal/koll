@@ -185,14 +185,10 @@ func planInfix(ctx context.Context, c *restconf.Client, dp *DevicePlan, vid int)
 	// tree keeps from being one. An Infix bridge does not run it
 	// unless it is told to.
 	if dp.Loop && (ifs[br] == nil || ifs[br].Bridge == nil || ifs[br].Bridge.STP == nil) {
-		// The spanning tree mode of a bridge cannot be changed once
-		// the bridge has VLANs. The switch takes the configuration
-		// and then fails to put it into effect.
-		if filtering && len(existing) > 0 {
-			return fmt.Errorf("%s does not run spanning tree, and Infix cannot turn it on for a bridge that already has VLANs. "+
-				"The VLAN has more than one way to go here, which is a loop without spanning tree. "+
-				"Turn spanning tree on for %s by hand, or tick Shortest path only", br, br)
-		}
+		// Whether the switch can do this on a bridge that already has
+		// VLANs depends on its software. Older Infix could not. It is
+		// not guessed at here: after the change is written, the
+		// switch is asked whether spanning tree is running.
 		bridge["stp"] = map[string]any{}
 		dp.Changes = append(dp.Changes, fmt.Sprintf("turn on spanning tree on %s, the VLAN has more than one way to go", br))
 		if !create {

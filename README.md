@@ -224,9 +224,9 @@ Things to know:
   keeps a loop from taking the network down. So Koll turns
   spanning tree on, on every bridge the VLAN is on, as part of the same
   change.
-- Infix cannot turn spanning tree on for a bridge that already has
-  VLANs. Then the plan says so and stops. Turn it on by hand, or tick
-  "Shortest path only".
+- After the change, Koll asks each switch whether spanning tree is
+  running. A switch where it is not is reported as failed, since a loop
+  without spanning tree is the dangerous case.
 - Nothing is removed. A port that is an access port in another VLAN is
   refused, not moved.
 - Apply stops at the first switch that fails. The switches before it
@@ -244,12 +244,12 @@ reported as failed, with what is missing, and the devices after it are
 not written to. The configuration and the state of that one device then
 differ, and its log says why.
 
-This is not hypothetical. On the Infix build this was tested with, a
-bridge that runs spanning tree and has a VLAN cannot be changed again:
-the kernel refuses with "MST mode can't be changed while VLANs exist",
-and every later change to that bridge is stored but not done. A VLAN
-with redundant links therefore works, but a second VLAN or an IP
-network on the same bridges does not, until that is fixed in Infix.
+This is not hypothetical. An earlier Infix build could not change a
+bridge that ran spanning tree and had a VLAN: the kernel refused with
+"MST mode can't be changed while VLANs exist", and every later change to
+that bridge was stored but not done. That is fixed in Infix since. On a
+device with the older software, a second VLAN or an IP network on such a
+bridge is reported as failed here, which is the correct answer.
 
 ## IP addresses
 

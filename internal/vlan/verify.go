@@ -32,6 +32,8 @@ type operBridges struct {
 				VLANs struct {
 					VLAN []infixVLAN `json:"vlan"`
 				} `json:"vlans"`
+				// STP is only there while spanning tree runs.
+				STP map[string]any `json:"stp"`
 			} `json:"infix-interfaces:bridge"`
 		} `json:"interface"`
 	} `json:"ietf-interfaces:interfaces"`
@@ -57,14 +59,18 @@ func until(ctx context.Context, c *restconf.Client, check func(*operBridges) str
 }
 
 // verifyInfix checks that the ports of the plan are in the VLAN in the
-// operational state of the bridge.
+// operational state of the bridge, and that spanning tree runs on it
+// when the VLAN has a loop in it. That last one matters most: a loop
+// without spanning tree takes the network down.
 func verifyInfix(ctx context.Context, c *restconf.Client, dp *DevicePlan, vid int) error {
 	return until(ctx, c, func(oper *operBridges) string {
 		var have infixVLAN
+		running := false
 		for _, i := range oper.Interfaces.Interface {
 			if i.Name != dp.Bridge {
 				continue
 			}
+			running = i.Bridge.STP != nil
 			for _, v := range i.Bridge.VLANs.VLAN {
 				if v.VID == vid {
 					have = v
@@ -80,6 +86,9 @@ func verifyInfix(ctx context.Context, c *restconf.Client, dp *DevicePlan, vid in
 			if !slices.Contains(have.Tagged, p) {
 				return fmt.Sprintf("%s does not carry VLAN %d", p, vid)
 			}
+		}
+		if dp.Loop && !running {
+			return fmt.Sprintf("spanning tree is not running on %s, and the VLAN has a loop in it", dp.Bridge)
 		}
 		return ""
 	})
