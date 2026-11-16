@@ -104,6 +104,7 @@ tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
 #vlanbox p { margin: 4px 0; }
 #vlanbox input[type=number] { width: 90px; }
 #vlanbox input[type=checkbox] { width: auto; }
+#vlanbox label { display: block; margin-top: 8px; }
 #vlanbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
 #netbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
 #netbox h2 { margin-bottom: 6px; }

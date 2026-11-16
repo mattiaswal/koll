@@ -275,12 +275,12 @@ func (s *Server) routeVLAN(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	hops, links, err := vlan.Route(s.topology().Graph, req)
+	hops, links, warnings, err := vlan.Route(s.topology().Graph, req)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	reply(w, map[string]any{"hops": hops, "links": links})
+	reply(w, map[string]any{"hops": hops, "links": links, "warnings": warnings})
 }
 
 func (s *Server) planVLAN(w http.ResponseWriter, r *http.Request) {

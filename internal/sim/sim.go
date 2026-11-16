@@ -42,6 +42,11 @@ type Device struct {
 	// FailBoot makes the device come back on its old software after
 	// a restart.
 	FailBoot bool
+	// StuckDataplane makes the device take changes into its
+	// configuration and answer that all went well, without putting
+	// them into effect. Real devices do this when applying fails
+	// after the configuration was accepted.
+	StuckDataplane bool
 	// DropRestarts is how many restart requests the device does not
 	// act on, as when the request never reaches it.
 	DropRestarts int
@@ -54,11 +59,12 @@ type Device struct {
 	srv   *httptest.Server
 	ssh   net.Listener
 
-	mu      sync.Mutex
-	ifcfg   map[string]obj // running interface config by name
-	sw      *software
-	startup []byte // last datastore written to startup
-	boot    []byte // the config the device started with
+	mu       sync.Mutex
+	ifcfg    map[string]obj // running interface config by name
+	sw       *software
+	accepted map[string]obj // config that was taken but not put into effect
+	startup  []byte         // last datastore written to startup
+	boot     []byte         // the config the device started with
 }
 
 type peer struct {
@@ -458,14 +464,18 @@ func contains(list []string, s string) bool {
 
 // config returns the running interface config, sorted by name.
 func (d *Device) config() []obj {
-	names := make([]string, 0, len(d.ifcfg))
-	for n := range d.ifcfg {
+	return configOf(d.ifcfg)
+}
+
+func configOf(cfg map[string]obj) []obj {
+	names := make([]string, 0, len(cfg))
+	for n := range cfg {
 		names = append(names, n)
 	}
 	sort.Strings(names)
 	out := make([]obj, 0, len(names))
 	for _, n := range names {
-		out = append(out, d.ifcfg[n])
+		out = append(out, cfg[n])
 	}
 	return out
 }
@@ -554,8 +564,14 @@ func (d *Device) patchInterfaces(body []byte) error {
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return err
 	}
+	// A device with a stuck dataplane takes the change into its
+	// configuration only. What it does stays as it was.
+	base := d.ifcfg
+	if d.StuckDataplane && d.accepted != nil {
+		base = d.accepted
+	}
 	// Work on a copy, so a refused patch changes nothing.
-	raw, _ := json.Marshal(d.ifcfg)
+	raw, _ := json.Marshal(base)
 	next := map[string]obj{}
 	json.Unmarshal(raw, &next)
 	for _, in := range doc.Interfaces.Interface {
@@ -587,6 +603,10 @@ func (d *Device) patchInterfaces(body []byte) error {
 		if t, _ := next[br]["type"].(string); !strings.HasSuffix(t, ":bridge") {
 			return fmt.Errorf("%s: bridge %q does not exist", name, br)
 		}
+	}
+	if d.StuckDataplane {
+		d.accepted = next
+		return nil
 	}
 	d.ifcfg = next
 	return nil
@@ -644,7 +664,12 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	const ifPath = "/restconf/data/ietf-interfaces:interfaces"
-	running := func() obj { return obj{"ietf-interfaces:interfaces": obj{"interface": d.config()}} }
+	running := func() obj {
+		if d.accepted != nil {
+			return obj{"ietf-interfaces:interfaces": obj{"interface": configOf(d.accepted)}}
+		}
+		return obj{"ietf-interfaces:interfaces": obj{"interface": d.config()}}
+	}
 	w.Header().Set("Content-Type", "application/yang-data+json")
 	switch {
 	case r.Method == http.MethodPatch && r.URL.Path == ifPath:

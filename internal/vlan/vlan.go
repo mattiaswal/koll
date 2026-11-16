@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/mattiaswal/koll/internal/device"
 	"github.com/mattiaswal/koll/internal/restconf"
@@ -19,6 +20,11 @@ type Request struct {
 	A   topology.End `json:"a"`
 	B   topology.End `json:"b"`
 	VID int          `json:"vid"`
+	// Shortest puts the VLAN on the shortest path only. Without it,
+	// every link that traffic between the ends could take gets it, so
+	// the VLAN keeps working when spanning tree forwards another way
+	// or a link is lost.
+	Shortest bool `json:"shortest,omitempty"`
 }
 
 // Hop is what one switch on the path has to do.
@@ -26,6 +32,11 @@ type Hop struct {
 	Node     string   `json:"node"`
 	Untagged []string `json:"untagged"`
 	Tagged   []string `json:"tagged"`
+	// Loop is set when the VLAN has more than one way between its
+	// switches. Then the links form a loop, and every switch on it
+	// has to run spanning tree, or one broadcast frame goes around
+	// forever and takes the network down.
+	Loop bool `json:"loop,omitempty"`
 }
 
 // DevicePlan is the change for one switch. Changes is for the user to
@@ -47,7 +58,10 @@ type Plan struct {
 	VID     int             `json:"vid"`
 	Links   []topology.Link `json:"links"`
 	Devices []*DevicePlan   `json:"devices"`
-	OK      bool            `json:"ok"`
+	// Warnings is about the plan as a whole, such as a redundant link
+	// that could not be included.
+	Warnings []string `json:"warnings,omitempty"`
+	OK       bool     `json:"ok"`
 }
 
 // Outcome is the result of applying the plan to one switch.
@@ -63,10 +77,19 @@ type Outcome struct {
 // Dial returns a client for a managed node.
 type Dial func(node string) (*restconf.Client, error)
 
-// Route finds the shortest path between the two ends over links where
-// both switches are managed, and says which ports each switch needs in
-// the VLAN.
-func Route(g *topology.Graph, req Request) ([]Hop, []topology.Link, error) {
+// Route says which links carry the VLAN and which ports each switch
+// needs in it.
+//
+// The shortest path between the two ends, over links where both
+// switches are managed, is always part of it. Unless only the shortest
+// path is asked for, so is every other link that traffic between the
+// ends could take: the other way around a ring, and a second link
+// between two switches. Which of the redundant links forwards is up to
+// spanning tree, and it changes when a link is lost, so the VLAN has to
+// be on all of them.
+//
+// The warnings are about redundant links that could not be included.
+func Route(g *topology.Graph, req Request) (hops []Hop, links []topology.Link, warnings []string, err error) {
 	nodes := map[string]*topology.Node{}
 	for i := range g.Nodes {
 		nodes[g.Nodes[i].ID] = &g.Nodes[i]
@@ -80,29 +103,38 @@ func Route(g *topology.Graph, req Request) ([]Hop, []topology.Link, error) {
 	for _, e := range []topology.End{req.A, req.B} {
 		n := nodes[e.Node]
 		if n == nil || !n.Managed || n.Info == nil {
-			return nil, nil, fmt.Errorf("%s is not a managed device that could be read", label(e.Node))
+			return nil, nil, nil, fmt.Errorf("%s is not a managed device that could be read", label(e.Node))
 		}
 		if !hasPort(n.Info, e.Port) {
-			return nil, nil, fmt.Errorf("%s has no port %q", n.Label, e.Port)
+			return nil, nil, nil, fmt.Errorf("%s has no port %q", n.Label, e.Port)
 		}
 	}
 	if req.A == req.B {
-		return nil, nil, fmt.Errorf("the two ends are the same port")
+		return nil, nil, nil, fmt.Errorf("the two ends are the same port")
 	}
 
 	usable := func(id string) bool {
 		n := nodes[id]
 		return n != nil && n.Managed && n.Info != nil
 	}
-	// Breadth first from A. via[n] is the link that reached n.
+	// The links a VLAN can go over. A radio link is left out: a plain
+	// station cannot carry tagged frames to its access point.
+	var wired []*topology.Link
+	for i := range g.Links {
+		l := &g.Links[i]
+		if l.Wifi == nil && l.A.Node != l.B.Node && usable(l.A.Node) && usable(l.B.Node) {
+			wired = append(wired, l)
+		}
+	}
+
+	// Breadth first from A. via[n] is the link that reached n, and
+	// order is the switches as they were reached, nearest first.
 	via := map[string]*topology.Link{}
 	seen := map[string]bool{req.A.Node: true}
-	queue := []string{req.A.Node}
-	for len(queue) > 0 && !seen[req.B.Node] {
-		cur := queue[0]
-		queue = queue[1:]
-		for i := range g.Links {
-			l := &g.Links[i]
+	order := []string{req.A.Node}
+	for at := 0; at < len(order); at++ {
+		cur := order[at]
+		for _, l := range wired {
 			next := ""
 			switch cur {
 			case l.A.Node:
@@ -110,66 +142,152 @@ func Route(g *topology.Graph, req Request) ([]Hop, []topology.Link, error) {
 			case l.B.Node:
 				next = l.A.Node
 			}
-			// A radio link is left out. A plain station cannot carry
-			// tagged frames to its access point.
-			if next == "" || seen[next] || !usable(next) || l.Wifi != nil {
+			if next == "" || seen[next] {
 				continue
 			}
 			seen[next] = true
 			via[next] = l
-			queue = append(queue, next)
+			order = append(order, next)
 		}
 	}
 	if !seen[req.B.Node] {
-		return nil, nil, fmt.Errorf("no path from %s to %s through managed devices", label(req.A.Node), label(req.B.Node))
+		return nil, nil, nil, fmt.Errorf("no path from %s to %s through managed devices", label(req.A.Node), label(req.B.Node))
 	}
 
-	var links []topology.Link
+	included := map[*topology.Link]bool{}
 	for at := req.B.Node; at != req.A.Node; {
 		l := via[at]
 		if l.A.Port == "" || l.B.Port == "" {
-			return nil, nil, fmt.Errorf("the link between %s and %s has an unknown port", label(l.A.Node), label(l.B.Node))
+			return nil, nil, nil, fmt.Errorf("the link between %s and %s has an unknown port", label(l.A.Node), label(l.B.Node))
 		}
-		links = append([]topology.Link{*l}, links...)
+		included[l] = true
 		if l.A.Node == at {
 			at = l.B.Node
 		} else {
 			at = l.A.Node
 		}
 	}
-
-	hops := []Hop{{Node: req.A.Node, Untagged: []string{req.A.Port}, Tagged: []string{}}}
-	at := req.A.Node
-	for _, l := range links {
-		near, far := l.A, l.B
-		if near.Node != at {
-			near, far = far, near
-		}
-		last := &hops[len(hops)-1]
-		last.Tagged = append(last.Tagged, near.Port)
-		hops = append(hops, Hop{Node: far.Node, Untagged: []string{}, Tagged: []string{far.Port}})
-		at = far.Node
-	}
-	last := &hops[len(hops)-1]
-	last.Untagged = append(last.Untagged, req.B.Port)
-
-	// An end picked on the link towards the other end is not an access
-	// port. The VLAN just reaches that switch tagged.
-	for i := range hops {
-		h := &hops[i]
-		keep := []string{}
-		for _, u := range h.Untagged {
-			trunk := false
-			for _, t := range h.Tagged {
-				trunk = trunk || u == t
+	if !req.Shortest && req.A.Node != req.B.Node {
+		for _, l := range wired {
+			if included[l] || !between(wired, l, req.A.Node, req.B.Node) {
+				continue
 			}
-			if !trunk {
-				keep = append(keep, u)
+			if l.A.Port == "" || l.B.Port == "" {
+				warnings = append(warnings, fmt.Sprintf(
+					"The link between %s and %s is another way between the ends, but one of its ports is not known, so the VLAN is not put on it.",
+					label(l.A.Node), label(l.B.Node)))
+				continue
+			}
+			included[l] = true
+		}
+	}
+
+	// The switches in the order they are reached from A, each with its
+	// ports on the included links.
+	tagged := map[string][]string{}
+	for _, l := range wired {
+		if included[l] {
+			links = append(links, *l)
+			tagged[l.A.Node] = append(tagged[l.A.Node], l.A.Port)
+			tagged[l.B.Node] = append(tagged[l.B.Node], l.B.Port)
+		}
+	}
+	for _, id := range order {
+		if id != req.A.Node && id != req.B.Node && len(tagged[id]) == 0 {
+			continue
+		}
+		h := Hop{Node: id, Untagged: []string{}, Tagged: tagged[id]}
+		if h.Tagged == nil {
+			h.Tagged = []string{}
+		}
+		for _, e := range []topology.End{req.A, req.B} {
+			// An end picked on a link that carries the VLAN is not
+			// an access port. The VLAN just reaches that switch
+			// tagged.
+			if e.Node == id && !slices.Contains(h.Tagged, e.Port) {
+				h.Untagged = append(h.Untagged, e.Port)
 			}
 		}
-		h.Untagged = keep
+		hops = append(hops, h)
 	}
-	return hops, links, nil
+	// A network of switches with no loop in it has exactly one link
+	// fewer than it has switches. More links than that is a loop.
+	if len(links) > len(hops)-1 {
+		for i := range hops {
+			hops[i].Loop = true
+		}
+	}
+	return hops, links, warnings, nil
+}
+
+// between reports whether a link is on some way from a to b that visits
+// no switch twice, which is what makes it a link traffic between them
+// can take. That is so when its two ends can be joined to a and b, one
+// each, by paths that share no switch. It is found as a flow of two
+// through the network, where every switch lets one path through.
+func between(wired []*topology.Link, link *topology.Link, a, b string) bool {
+	// Every switch is split in an "in" and an "out" half joined by one
+	// unit, which is what keeps two paths from sharing it.
+	type arc struct {
+		to  string
+		cap int
+		rev int // index of the opposite arc in graph[to]
+	}
+	graph := map[string][]*arc{}
+	add := func(from, to string) {
+		graph[from] = append(graph[from], &arc{to, 1, len(graph[to])})
+		graph[to] = append(graph[to], &arc{from, 0, len(graph[from]) - 1})
+	}
+	split := map[string]bool{}
+	node := func(id string) {
+		if !split[id] {
+			split[id] = true
+			add("in "+id, "out "+id)
+		}
+	}
+	for _, l := range wired {
+		node(l.A.Node)
+		node(l.B.Node)
+		add("out "+l.A.Node, "in "+l.B.Node)
+		add("out "+l.B.Node, "in "+l.A.Node)
+	}
+	add("source", "in "+link.A.Node)
+	add("source", "in "+link.B.Node)
+	add("out "+a, "sink")
+	add("out "+b, "sink")
+
+	flow := 0
+	for flow < 2 {
+		// One more path from source to sink, breadth first.
+		type step struct {
+			from string
+			arc  *arc
+		}
+		came := map[string]step{"source": {}}
+		queue := []string{"source"}
+		for len(queue) > 0 && came["sink"].arc == nil {
+			at := queue[0]
+			queue = queue[1:]
+			for _, e := range graph[at] {
+				if _, ok := came[e.to]; ok || e.cap == 0 {
+					continue
+				}
+				came[e.to] = step{at, e}
+				queue = append(queue, e.to)
+			}
+		}
+		if came["sink"].arc == nil {
+			return false
+		}
+		for at := "sink"; at != "source"; {
+			st := came[at]
+			st.arc.cap--
+			graph[at][st.arc.rev].cap++
+			at = st.from
+		}
+		flow++
+	}
+	return true
 }
 
 func hasPort(info *device.Info, name string) bool {
@@ -187,11 +305,11 @@ func Make(ctx context.Context, g *topology.Graph, req Request, dial Dial) (*Plan
 	if req.VID < 1 || req.VID > 4094 {
 		return nil, fmt.Errorf("VLAN ID must be 1 to 4094")
 	}
-	hops, links, err := Route(g, req)
+	hops, links, warnings, err := Route(g, req)
 	if err != nil {
 		return nil, err
 	}
-	p := &Plan{VID: req.VID, Links: links, OK: true}
+	p := &Plan{VID: req.VID, Links: links, Warnings: warnings, OK: true}
 	for _, h := range hops {
 		dp := &DevicePlan{Hop: h, Label: h.Node, Changes: []string{}}
 		for _, e := range []topology.End{req.A, req.B} {
@@ -249,6 +367,9 @@ func Apply(ctx context.Context, p *Plan, dial Dial, save bool) []Outcome {
 			c, err := dial(dp.Node)
 			if err == nil {
 				err = c.Patch(ctx, dp.path, dp.patch)
+			}
+			if err == nil {
+				err = verifyInfix(ctx, c, dp, p.VID)
 			}
 			if err != nil {
 				o.Status, o.Error = "failed", err.Error()

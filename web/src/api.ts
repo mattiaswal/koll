@@ -159,7 +159,7 @@ export interface NetworkPlan {
 export interface NetworkResult {
   node: string;
   label: string;
-  status: "applied" | "unchanged" | "failed";
+  status: "applied" | "unchanged" | "failed" | "skipped";
   error?: string;
   saved?: boolean;
   saveError?: string;
@@ -254,6 +254,8 @@ export interface VlanRequest {
   a: End;
   b: End;
   vid: number;
+  // Only the shortest path, without the redundant links.
+  shortest?: boolean;
 }
 
 export interface DevicePlan {
@@ -272,6 +274,7 @@ export interface VlanPlan {
   links: Link[];
   devices: DevicePlan[];
   ok: boolean;
+  warnings?: string[];
 }
 
 export interface Outcome {
@@ -286,9 +289,10 @@ export interface Outcome {
 export interface VlanRoute {
   hops: { node: string; untagged: string[]; tagged: string[] }[];
   links: Link[];
+  warnings?: string[];
 }
 
-export const routeVlan = (a: End, b: End) => call<VlanRoute>("POST", "/api/vlan/route", { a, b });
+export const routeVlan = (a: End, b: End, shortest: boolean) => call<VlanRoute>("POST", "/api/vlan/route", { a, b, shortest });
 export const planVlan = (r: VlanRequest) => call<VlanPlan>("POST", "/api/vlan/plan", r);
 export const applyVlan = (r: VlanRequest, save: boolean) =>
   call<{ plan: VlanPlan; results: Outcome[] }>("POST", "/api/vlan/apply", { ...r, save });

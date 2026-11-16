@@ -120,6 +120,9 @@ interface VlanDraft {
   b?: api.End;
   vid: string;
   save: boolean;
+  // Only the shortest path. Normally every link that traffic between
+  // the ends could take gets the VLAN.
+  shortest: boolean;
   route?: api.VlanRoute;
   plan?: api.VlanPlan;
   results?: api.Outcome[];
@@ -487,7 +490,7 @@ cy.on("tap", "node", (ev) => {
 function vlanRequest(): api.VlanRequest | null {
   const vid = Number(vlan?.vid);
   if (!vlan?.a || !vlan.b || !Number.isInteger(vid) || vid < 1 || vid > 4094) return null;
-  return { a: vlan.a, b: vlan.b, vid };
+  return { a: vlan.a, b: vlan.b, vid, shortest: vlan.shortest };
 }
 
 // pick takes a port as the next end. A third pick keeps the second end
@@ -508,7 +511,7 @@ function pick(e: api.End) {
 async function showRoute(v: VlanDraft, a: api.End, b: api.End) {
   let route: api.VlanRoute | undefined, error: string | undefined;
   try {
-    route = await api.routeVlan(a, b);
+    route = await api.routeVlan(a, b, v.shortest);
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
@@ -565,10 +568,11 @@ function renderVlan() {
   );
   if (!v.a || !v.b) box.append(el("p", "Click a host on the map to use it as an end. Or click a switch, then Pick on the port to use.", "hint"));
   else if (v.route && !v.plan) {
-    const between = v.route.hops.slice(1, -1).map((h) => topo.nodes.find((n) => n.id === h.node)?.label ?? h.node);
+    const between = v.route.hops.filter((h) => h.node !== v.a!.node && h.node !== v.b!.node).map((h) => nodeLabel(h.node));
     box.append(
       el("p", between.length ? `Goes through ${between.join(", ")}. Give a VLAN ID to see the changes.` : "Give a VLAN ID to see the changes.", "hint"),
     );
+    for (const w of v.route.warnings ?? []) box.append(el("p", w, "warn"));
   }
 
   const row = el("div", undefined, "row");
@@ -606,6 +610,21 @@ function renderVlan() {
   row.append(vid, previewBtn, close);
   box.append(row);
 
+  // Redundant links are included unless this is ticked.
+  const only = el("label", undefined, "hint");
+  const tick = el("input");
+  tick.type = "checkbox";
+  tick.checked = v.shortest;
+  tick.onchange = () => {
+    v.shortest = tick.checked;
+    v.route = v.plan = v.results = v.error = undefined;
+    markPath();
+    renderPanel();
+    if (v.a && v.b) showRoute(v, v.a, v.b);
+  };
+  only.append(tick, " Shortest path only, leave redundant links out");
+  box.append(only);
+
   if (v.busy) box.append(el("p", "Working…", "hint"));
   if (v.error) box.append(el("p", v.error, "error"));
 
@@ -624,6 +643,7 @@ function renderVlan() {
       }
       for (const w of d.warnings ?? []) box.append(el("p", w, "warn"));
     }
+    for (const w of v.plan.warnings ?? []) box.append(el("p", w, "warn"));
     if (!v.results) {
       if (!v.plan.ok) {
         box.append(el("p", "Nothing can be applied until the errors above are gone.", "error"));
@@ -1651,7 +1671,7 @@ $<HTMLButtonElement>("#backup").addEventListener("click", async (e) => {
   }
 });
 $("#vlan").addEventListener("click", () => {
-  vlan = { vid: "", save: false };
+  vlan = { vid: "", save: false, shortest: false };
   renderPanel();
 });
 

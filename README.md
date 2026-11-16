@@ -202,22 +202,54 @@ pick the port that leads towards the other end, the VLAN just arrives
 tagged on it and no access port is set there. Every link between the
 ends carries the VLAN tagged, also on the switches you never clicked.
 
+"Between the ends" means every link that traffic from one end to the
+other could take, not just the shortest way. In a ring that is both ways
+around, and with two cables between two switches it is both cables.
+Which of them forwards is up to spanning tree, and that changes when a
+link is lost, so the VLAN has to be on all of them to keep working. A
+branch that leads nowhere between the ends is left alone. Tick "Shortest
+path only" to leave the redundant links out.
+
 Things to know:
 
 - If a switch has a bridge that does not filter on VLAN, adding a VLAN
   turns filtering on, and its other ports stop forwarding. The preview
   warns about it. If you reach the switch through one of those ports,
   you lose contact.
-- The path is the shortest one over the links on the map. In a ring,
-  spanning tree may forward another way, and the VLAN then has to be
-  added on that path too.
+- Only links on the map count. A way between the ends that goes
+  through a switch that is not managed is not seen. A redundant link
+  where one port is not known is left out, with a warning.
 - Wifi links are never used for the path.
+- With redundant links the VLAN is a loop, and only spanning tree
+  keeps a loop from taking the network down. So Koll turns
+  spanning tree on, on every bridge the VLAN is on, as part of the same
+  change.
+- Infix cannot turn spanning tree on for a bridge that already has
+  VLANs. Then the plan says so and stops. Turn it on by hand, or tick
+  "Shortest path only".
 - Nothing is removed. A port that is an access port in another VLAN is
   refused, not moved.
 - Apply stops at the first switch that fails. The switches before it
   keep the change.
 - Koll does not remember the VLANs it made. It reads them back from
   the devices like everything else.
+
+### Applied means in effect
+
+A device can take a change into its configuration, answer that all went
+well, and then fail to put it into effect. So after writing a VLAN or a
+VLAN interface, Koll reads the device and looks for the change in
+what the device actually does. If it is not there, the device is
+reported as failed, with what is missing, and the devices after it are
+not written to. The configuration and the state of that one device then
+differ, and its log says why.
+
+This is not hypothetical. On the Infix build this was tested with, a
+bridge that runs spanning tree and has a VLAN cannot be changed again:
+the kernel refuses with "MST mode can't be changed while VLANs exist",
+and every later change to that bridge is stored but not done. A VLAN
+with redundant links therefore works, but a second VLAN or an IP
+network on the same bridges does not, until that is fixed in Infix.
 
 ## IP addresses
 

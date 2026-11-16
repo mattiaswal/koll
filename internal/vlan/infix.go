@@ -23,6 +23,8 @@ type infixIf struct {
 		VLANs *struct {
 			VLAN []infixVLAN `json:"vlan,omitempty"`
 		} `json:"vlans,omitempty"`
+		// STP is there when the bridge runs spanning tree.
+		STP *struct{} `json:"stp,omitempty"`
 	} `json:"infix-interfaces:bridge,omitempty"`
 	Port *struct {
 		Bridge string `json:"bridge,omitempty"`
@@ -175,12 +177,33 @@ func planInfix(ctx context.Context, c *restconf.Client, dp *DevicePlan, vid int)
 		}
 	}
 
+	bridge := map[string]any{}
 	if len(add.Untagged)+len(add.Tagged) > 0 {
+		bridge["vlans"] = map[string]any{"vlan": []infixVLAN{add}}
+	}
+	// With redundant links the VLAN is a loop, which only spanning
+	// tree keeps from being one. An Infix bridge does not run it
+	// unless it is told to.
+	if dp.Loop && (ifs[br] == nil || ifs[br].Bridge == nil || ifs[br].Bridge.STP == nil) {
+		// The spanning tree mode of a bridge cannot be changed once
+		// the bridge has VLANs. The switch takes the configuration
+		// and then fails to put it into effect.
+		if filtering && len(existing) > 0 {
+			return fmt.Errorf("%s does not run spanning tree, and Infix cannot turn it on for a bridge that already has VLANs. "+
+				"The VLAN has more than one way to go here, which is a loop without spanning tree. "+
+				"Turn spanning tree on for %s by hand, or tick Shortest path only", br, br)
+		}
+		bridge["stp"] = map[string]any{}
+		dp.Changes = append(dp.Changes, fmt.Sprintf("turn on spanning tree on %s, the VLAN has more than one way to go", br))
+		if !create {
+			dp.Warnings = append(dp.Warnings, fmt.Sprintf(
+				"Turning spanning tree on makes the ports of %s stop forwarding for a moment while it works out which of them to use.", br))
+		}
+	}
+	if len(bridge) > 0 {
 		entry := map[string]any{
-			"name": br,
-			"infix-interfaces:bridge": map[string]any{
-				"vlans": map[string]any{"vlan": []infixVLAN{add}},
-			},
+			"name":                    br,
+			"infix-interfaces:bridge": bridge,
 		}
 		if create {
 			entry["type"] = "infix-if-type:bridge"

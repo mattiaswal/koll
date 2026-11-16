@@ -134,7 +134,7 @@ func (s *Server) previewNetwork(w http.ResponseWriter, r *http.Request) {
 type networkResult struct {
 	Node    string `json:"node"`
 	Label   string `json:"label"`
-	Status  string `json:"status"` // applied, unchanged or failed
+	Status  string `json:"status"` // applied, unchanged, failed or skipped
 	Error   string `json:"error,omitempty"`
 	Saved   bool   `json:"saved,omitempty"`
 	SaveErr string `json:"saveError,omitempty"`
@@ -158,15 +158,29 @@ func (s *Server) applyNetwork(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "the plan has errors, nothing was applied")
 		return
 	}
+	// It stops at the first switch that fails. What went wrong there
+	// will most likely go wrong on the next one too, and a switch
+	// that was not written to has nothing to be put right.
 	results := []networkResult{}
+	stopped := false
 	for _, dp := range p.Devices {
 		res := networkResult{Node: dp.Node, Label: dp.Label, Status: "unchanged"}
+		if stopped {
+			res.Status = "skipped"
+			results = append(results, res)
+			continue
+		}
 		if dp.Pending() {
 			d, _ := s.proj.Device(dp.Node)
 			ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
 			c := s.client(d)
-			if err := dp.Write(ctx, c); err != nil {
+			err := dp.Write(ctx, c)
+			if err == nil {
+				err = dp.Verify(ctx, c)
+			}
+			if err != nil {
 				res.Status, res.Error = "failed", err.Error()
+				stopped = true
 			} else {
 				res.Status = "applied"
 				if req.Save {
