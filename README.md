@@ -121,7 +121,7 @@ console connects and has to be the same after that.
 
 ### Real Infix in QEMU
 
-    make sim
+    INFIX_IMAGE=/path/to/infix/output/images make sim
 
 This boots nine Infix virtual machines, wired as a ring of four with
 access switches chained off it, and opens Koll on them. They are up
@@ -131,8 +131,9 @@ between runs.
 It needs:
 
 - `qemu-system-x86_64` with `qemu-img`, and KVM.
-- An Infix x86_64 image. `INFIX_IMAGE` says where, the default is
-  `~/src/github.com/kernelkit/infix/output-x86/images`.
+- An Infix x86_64 image. Set `INFIX_IMAGE` in the environment to the
+  images directory of a build, or to an unpacked release. There is no
+  default.
 - The OVMF firmware in `/usr/share/OVMF`, to boot the image from disk
   like real hardware. Without it the machines boot straight from the
   kernel, and then they have nowhere to install software, so Upgrade

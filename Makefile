@@ -4,7 +4,7 @@
 #   make install        install it, to /usr/local/bin unless PREFIX says otherwise
 #   make uninstall      remove what install put there
 #   make test           run the tests
-#   make sim            run against real Infix in QEMU
+#   make sim            run against real Infix in QEMU, needs INFIX_IMAGE
 #   make fakesim        run against built-in fake devices
 #   make clean          remove what was built
 
@@ -40,12 +40,15 @@ test: web/dist
 	go vet ./...
 	go test ./...
 
-# The images directory of an Infix x86_64 build, or an unpacked release.
-INFIX_IMAGE ?= $(HOME)/src/github.com/kernelkit/infix/output-x86/images
-
-# Real Infix in QEMU. Needs KVM and a host bridge the QEMU bridge helper
-# may use, virbr0 unless QEMU_BRIDGE says otherwise.
+# Real Infix in QEMU. INFIX_IMAGE, from the environment, is the images
+# directory of an Infix x86_64 build, or an unpacked release. Needs KVM
+# and a host bridge the QEMU bridge helper may use, virbr0 unless
+# QEMU_BRIDGE says otherwise.
 sim: koll
+	@test -n "$(INFIX_IMAGE)" || { \
+		echo "INFIX_IMAGE is not set. Point it at the images directory of an Infix x86_64 build:"; \
+		echo "  INFIX_IMAGE=/path/to/infix/output/images make sim"; \
+		exit 1; }
 	./koll -qemu $(INFIX_IMAGE) $(if $(QEMU_BRIDGE),-qemu-bridge $(QEMU_BRIDGE))
 
 # Built-in fake devices. Starts at once and needs nothing installed.
