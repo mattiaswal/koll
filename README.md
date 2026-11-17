@@ -47,12 +47,38 @@ Look after the devices:
 Nothing is written to a device before you have seen what will change
 and pressed a button to apply it.
 
-## Getting started
+## Install
 
-You need Go and Node.js.
+You need:
+
+- Go 1.27 or newer
+- Node.js 20 or newer, with npm
+- make
+
+Node.js is only needed to build. What comes out is one binary with the
+web UI inside it, and nothing else has to be installed with it.
+
+In the source directory:
 
     make
-    ./koll
+    sudo make install
+
+That puts `koll` in `/usr/local/bin`. To install somewhere else,
+set `PREFIX`. In your home directory it needs no sudo:
+
+    make install PREFIX=$HOME/.local
+
+`make uninstall` removes it again, with the same `PREFIX`. `DESTDIR` is
+put in front of the path, for building a package.
+
+`go install` does not work on its own. The web UI is built with npm
+first and is not checked in, so the build has to go through `make`.
+
+To try it without installing, `make` and then `./koll` is enough.
+
+## Getting started
+
+    koll
 
 Open http://127.0.0.1:8080 and add one device by address, with its user
 and password. Its login is then tried on every neighbor it reports, and
@@ -60,7 +86,14 @@ on theirs, so one device usually brings in the whole network. A neighbor
 that does not accept the login is drawn dashed and can be added with its
 own.
 
-The devices and the layout of the map are saved in `network.json`.
+The devices and the layout of the map are saved in `network.json`, in
+the directory you start Koll from. Start it somewhere else and you
+get another, empty, project. To keep one in a fixed place, name it:
+
+    koll -project ~/.config/koll/home.json
+
+The directory has to exist. With one file per network you can keep
+several, and start Koll with the one you want.
 
 | Flag | Default | |
 |---|---|---|
