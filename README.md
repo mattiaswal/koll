@@ -121,7 +121,7 @@ console connects and has to be the same after that.
 
 ### Real Infix in QEMU
 
-    INFIX_IMAGE=/path/to/infix/output/images make sim
+    INFIX_IMAGE=/path/to/infix-x86_64.qcow2 make sim
 
 This boots nine Infix virtual machines, wired as a ring of four with
 access switches chained off it, and opens Koll on them. They are up
@@ -131,13 +131,12 @@ between runs.
 It needs:
 
 - `qemu-system-x86_64` with `qemu-img`, and KVM.
-- An Infix x86_64 image. Set `INFIX_IMAGE` in the environment to the
-  images directory of a build, or to an unpacked release. There is no
-  default.
-- The OVMF firmware in `/usr/share/OVMF`, to boot the image from disk
-  like real hardware. Without it the machines boot straight from the
-  kernel, and then they have nowhere to install software, so Upgrade
-  cannot be tried.
+- An Infix x86_64 disk image, `infix-x86_64.qcow2` or the raw
+  `infix-x86_64.disk`. Set `INFIX_IMAGE` in the environment to the
+  file. There is no default. The image is not changed: every machine
+  gets a copy on write overlay of it.
+- The OVMF firmware in `/usr/share/OVMF`, to boot the image like real
+  hardware does.
 - A host bridge with an IPv4 /24 address that QEMU's bridge helper may
   use, see `/etc/qemu/bridge.conf`. The default is libvirt's `virbr0`,
   `QEMU_BRIDGE` picks another. Each machine gets a management port on
@@ -149,8 +148,12 @@ port 21000, so nothing needs root. A factory fresh Infix has no IPv4
 address. Each machine gets its management address set and saved through
 its serial console at boot. Only one such network can run at a time.
 
-An older Infix release, with `bzImage` and `rootfs.squashfs`, also boots.
-That needs `mkfs.ext4`.
+`INFIX_IMAGE` can also be the images directory of a build. Then the
+disk image in it is used if OVMF is there. Without OVMF the machines
+boot straight from the kernel in that directory, and then they have
+nowhere to install software, so Upgrade cannot be tried. An older Infix
+release, with `bzImage` and `rootfs.squashfs`, boots that way too, and
+needs `mkfs.ext4`.
 
 To try an upgrade, use the `infix-x86_64.pkg` that sits next to the
 image.

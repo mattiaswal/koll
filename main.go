@@ -23,7 +23,7 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8080", "address to serve the UI on")
 	file := flag.String("project", "network.json", "project file")
 	fake := flag.Bool("sim", false, "run against built-in fake devices, without a project file")
-	image := flag.String("qemu", "", "run against Infix virtual machines booted from the release in this `directory`, without a project file")
+	image := flag.String("qemu", "", "run against Infix virtual machines booted from this `image`, a disk image file or the images directory of a build, without a project file")
 	alarmPoll := flag.Duration("alarm-poll", 10*time.Second, "how often to look for changed alarms while a page is open, 0 for never")
 	bridge := flag.String("qemu-bridge", "virbr0", "host bridge for the management ports of the virtual machines")
 	flag.Parse()

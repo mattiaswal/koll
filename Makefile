@@ -40,14 +40,14 @@ test: web/dist
 	go vet ./...
 	go test ./...
 
-# Real Infix in QEMU. INFIX_IMAGE, from the environment, is the images
-# directory of an Infix x86_64 build, or an unpacked release. Needs KVM
-# and a host bridge the QEMU bridge helper may use, virbr0 unless
-# QEMU_BRIDGE says otherwise.
+# Real Infix in QEMU. INFIX_IMAGE, from the environment, is an Infix
+# x86_64 disk image, such as infix-x86_64.qcow2, or the images directory
+# of a build. Needs KVM and a host bridge the QEMU bridge helper may
+# use, virbr0 unless QEMU_BRIDGE says otherwise.
 sim: koll
 	@test -n "$(INFIX_IMAGE)" || { \
-		echo "INFIX_IMAGE is not set. Point it at the images directory of an Infix x86_64 build:"; \
-		echo "  INFIX_IMAGE=/path/to/infix/output/images make sim"; \
+		echo "INFIX_IMAGE is not set. Point it at an Infix x86_64 disk image:"; \
+		echo "  INFIX_IMAGE=/path/to/infix-x86_64.qcow2 make sim"; \
 		exit 1; }
 	./koll -qemu $(INFIX_IMAGE) $(if $(QEMU_BRIDGE),-qemu-bridge $(QEMU_BRIDGE))
 

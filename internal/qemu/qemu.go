@@ -478,8 +478,8 @@ func (c *console) expect(want, poke string, timeout time.Duration) error {
 type image struct {
 	kernel string
 
-	// Whole disk through UEFI.
-	disk, ovmfCode, ovmfVars string
+	// Whole disk through UEFI. diskFormat is raw or qcow2.
+	disk, diskFormat, ovmfCode, ovmfVars string
 
 	// Older layout.
 	squashfs string
@@ -490,12 +490,30 @@ type image struct {
 	roothash  string
 }
 
-func findImage(dir string) (*image, error) {
+// findImage takes either a disk image file, such as infix-x86_64.qcow2
+// or infix-x86_64.disk, or the images directory of a build.
+func findImage(path string) (*image, error) {
+	code, vars := "/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("no Infix image: %w", err)
+	}
+	if !st.IsDir() {
+		// A disk image has its own bootloader, and that needs UEFI.
+		if !exists(code) || !exists(vars) {
+			return nil, fmt.Errorf("booting the disk image %s needs the OVMF firmware, %s and %s", path, code, vars)
+		}
+		format, err := diskFormat(path)
+		if err != nil {
+			return nil, err
+		}
+		return &image{disk: path, diskFormat: format, ovmfCode: code, ovmfVars: vars}, nil
+	}
+	dir := path
 	img := &image{kernel: filepath.Join(dir, "bzImage")}
 	disk := filepath.Join(dir, "infix-x86_64.disk")
-	code, vars := "/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"
 	if exists(disk) && exists(code) && exists(vars) {
-		img.disk, img.ovmfCode, img.ovmfVars = disk, code, vars
+		img.disk, img.diskFormat, img.ovmfCode, img.ovmfVars = disk, "raw", code, vars
 		return img, nil
 	}
 	if _, err := os.Stat(img.kernel); err != nil {
@@ -514,7 +532,7 @@ func findImage(dir string) (*image, error) {
 		return img, nil
 	}
 	img.squashfs = filepath.Join(dir, "rootfs.squashfs")
-	st, err := os.Stat(img.squashfs)
+	st, err = os.Stat(img.squashfs)
 	if err != nil {
 		return nil, fmt.Errorf("no Infix image in %s, it has neither infix-x86_64.raw nor rootfs.squashfs", dir)
 	}
@@ -537,7 +555,7 @@ func (img *image) boot(dir, name, memory string) ([]string, error) {
 			return nil, err
 		}
 		disk := filepath.Join(dir, name+".qcow2")
-		out, err := exec.Command("qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw",
+		out, err := exec.Command("qemu-img", "create", "-q", "-f", "qcow2", "-F", img.diskFormat,
 			"-o", "backing_file="+img.disk, disk, "8G").CombinedOutput()
 		if err != nil {
 			return nil, fmt.Errorf("qemu-img: %v: %s", err, out)
@@ -588,6 +606,23 @@ func (img *image) boot(dir, name, memory string) ([]string, error) {
 		"-append", fmt.Sprintf("console=ttyS0,115200 root=/dev/ram0 ramdisk_size=%d quiet", img.ramdisk),
 		"-drive", "file=" + disk + ",if=virtio,format=raw",
 	}, nil
+}
+
+// diskFormat tells a qcow2 image from a raw one by how the file starts.
+func diskFormat(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	magic := make([]byte, 4)
+	if _, err := io.ReadFull(f, magic); err != nil {
+		return "", fmt.Errorf("%s is not a disk image: %w", path, err)
+	}
+	if string(magic) == "QFI\xfb" {
+		return "qcow2", nil
+	}
+	return "raw", nil
 }
 
 func exists(path string) bool {
