@@ -90,7 +90,15 @@ A device with several addresses advertises one of them over LLDP, and it
 can be one there is no route to from where Koll runs. So every
 address a neighbor may have is tried: all it advertises, and the ones
 the devices already on the map have seen its MAC address answer for, in
-their ARP and IPv6 neighbor tables. The first that answers is used.
+their ARP and IPv6 neighbor tables.
+
+They are tried in this order, and the first that answers is used:
+
+1. An address in the same network as the address Koll reaches
+   the device next to it on. That network is known to work from here.
+2. An address in another network that the device next to it has an
+   interface in.
+3. The rest, in the order the neighbor advertises them, IPv4 first.
 
 The devices and the layout of the map are saved in `network.json`, in
 the directory you start Koll from. Start it somewhere else and you

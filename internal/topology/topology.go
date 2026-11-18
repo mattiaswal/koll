@@ -144,6 +144,42 @@ func nets(devs []Device) []Net {
 	return out
 }
 
+// ipOf is the IP address in an address a device is reached on, which
+// may have brackets around it or a port after it.
+func ipOf(a string) (netip.Addr, bool) {
+	if ap, err := netip.ParseAddrPort(a); err == nil {
+		return ap.Addr(), true
+	}
+	ip, err := netip.ParseAddr(strings.Trim(a, "[]"))
+	return ip, err == nil
+}
+
+// shared says how close an address is to a managed device. 0 is in the
+// network the device itself is reached on, which is known to work from
+// here. 1 is in another network the device has an interface in. 2 is
+// neither, or not known.
+func shared(d Device, addr string) int {
+	ip, ok := ipOf(addr)
+	if !ok || d.Info == nil {
+		return 2
+	}
+	own, _ := ipOf(d.Address)
+	best := 2
+	for _, i := range d.Info.Interfaces {
+		for _, a := range i.Addresses {
+			p, err := netip.ParsePrefix(a)
+			if err != nil || !p.Contains(ip) {
+				continue
+			}
+			if own.IsValid() && p.Contains(own) {
+				return 0
+			}
+			best = 1
+		}
+	}
+	return best
+}
+
 // isMAC tells a MAC address, as NormMAC writes it, from other text. A
 // chassis or port ID can be either.
 func isMAC(s string) bool {
@@ -196,6 +232,7 @@ func Build(devs []Device) *Graph {
 	links := map[string]*Link{}
 	unmanaged := map[string]*Node{}
 	macs := map[string]map[string]bool{} // unmanaged node -> its MAC addresses
+	via := map[string][]string{}         // unmanaged node -> the devices that see it
 
 	// sighting is one end's view of a link between two managed devices.
 	// The local port is certain. The peer port is a guess from the LLDP
@@ -261,6 +298,9 @@ func Build(devs []Device) *Graph {
 				if !slices.Contains(unmanaged[id].Addresses, a) {
 					unmanaged[id].Addresses = append(unmanaged[id].Addresses, a)
 				}
+			}
+			if !slices.Contains(via[id], d.ID) {
+				via[id] = append(via[id], d.ID)
 			}
 			for _, m := range []string{nb.ChassisID, device.NormMAC(nb.PortID)} {
 				if isMAC(m) {
@@ -452,6 +492,19 @@ func Build(devs []Device) *Graph {
 				}
 			}
 		}
+		// An address in a network the neighbor shares with the device
+		// that sees it is the one most likely to answer, so those go
+		// first. The rest keep their order.
+		rank := func(a string) int {
+			best := 2
+			for _, d := range devs {
+				if slices.Contains(via[id], d.ID) {
+					best = min(best, shared(d, a))
+				}
+			}
+			return best
+		}
+		sort.SliceStable(n.Addresses, func(a, b int) bool { return rank(n.Addresses[a]) < rank(n.Addresses[b]) })
 		if len(n.Addresses) > 0 {
 			n.Address = n.Addresses[0]
 		}

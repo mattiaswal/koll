@@ -2,6 +2,7 @@ package topology_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/mattiaswal/koll/internal/device"
@@ -343,6 +344,36 @@ func TestUnmanagedAddresses(t *testing.T) {
 			if n.Addresses[i] != want[i] {
 				t.Fatalf("addresses %v, want %v", n.Addresses, want)
 			}
+		}
+		return
+	}
+	t.Fatal("nox is not on the map")
+}
+
+// Of the addresses a neighbor may have, the ones in a network it shares
+// with the device that sees it go first, and first of those the network
+// that device is itself reached on.
+func TestUnmanagedAddressOrder(t *testing.T) {
+	g := topology.Build([]topology.Device{{ID: "d1", Address: "192.168.0.1", Info: &device.Info{
+		Hostname:   "tollan",
+		ChassisMAC: "02:00:00:00:00:01",
+		Interfaces: []device.Interface{
+			{Name: "e1", MAC: "02:00:00:00:00:01"},
+			{Name: "vlan3", Addresses: []string{"192.168.3.1/24"}},
+			{Name: "vlan99", Addresses: []string{"192.168.0.1/24", "fe80::1/64"}},
+		},
+		Neighbors: []device.Neighbor{{
+			LocalPort: "e1", ChassisID: "d6:52:fc:ab:39:0e", SystemName: "nox",
+			MgmtAddress: "10.0.0.2", MgmtAddresses: []string{"10.0.0.2", "192.168.3.2", "192.168.0.2", "[2001:db8::2]"},
+		}},
+	}}})
+	for _, n := range g.Nodes {
+		if n.Label != "nox" {
+			continue
+		}
+		want := []string{"192.168.0.2", "192.168.3.2", "10.0.0.2", "[2001:db8::2]"}
+		if n.Address != want[0] || !slices.Equal(n.Addresses, want) {
+			t.Fatalf("address %q, addresses %v, want %v", n.Address, n.Addresses, want)
 		}
 		return
 	}
