@@ -170,12 +170,14 @@ func (s *Server) startUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	infix := false
 	s.mu.Lock()
 	for _, d := range s.proj.Devices() {
 		p := s.probes[d.ID]
 		if softwareType(p.info) != u.Type {
 			continue
 		}
+		infix = infix || p.info.Driver == device.DriverInfix
 		ud := &UpgradeDevice{ID: d.ID, Label: d.Address, State: "waiting", Canary: d.ID == canary}
 		if p.info.Hostname != "" {
 			ud.Label = p.info.Hostname
@@ -192,6 +194,13 @@ func (s *Server) startUpgrade(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if len(u.Devices) == 0 {
 		fail(w, http.StatusBadRequest, "there are no devices of type "+u.Type)
+		return
+	}
+	// Infix takes its software as a .pkg bundle. Another file would be
+	// uploaded and handed to every device before the first one refuses
+	// it, so it is refused here.
+	if infix && !strings.HasSuffix(strings.ToLower(u.File), ".pkg") {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("Infix is upgraded with a .pkg file, and %s is not one", u.File))
 		return
 	}
 	if canary != "" && !u.Devices[0].Canary {

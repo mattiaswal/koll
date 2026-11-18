@@ -1282,6 +1282,11 @@ function openUpgrade() {
     }
     // Default to a canary. The first device is as good a pick as any.
     if (canary.options.length > 2) canary.selectedIndex = 1;
+    // Infix takes its software as a .pkg bundle, so the file picker
+    // shows only those. A file picked for another type is dropped.
+    const pkg = (types.get(type.value) ?? []).some((n) => n.info?.driver === "infix");
+    file.accept = pkg ? ".pkg" : "";
+    if (pkg && file.files?.[0] && !file.files[0].name.toLowerCase().endsWith(".pkg")) file.value = "";
   };
   type.onchange = fillCanary;
   fillCanary();

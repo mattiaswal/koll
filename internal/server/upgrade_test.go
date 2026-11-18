@@ -165,6 +165,23 @@ func TestUpgradeWithoutCanary(t *testing.T) {
 		t.Errorf("versions: %v", v)
 	}
 
+	// Infix takes a .pkg file and nothing else.
+	for _, name := range []string{"infix.img", "infix.qcow2", "pkg"} {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		mw.WriteField("type", "sim-8p")
+		f, _ := mw.CreateFormFile("file", name)
+		f.Write([]byte("2.0\n"))
+		mw.Close()
+		req := httptest.NewRequest("POST", "/api/upgrade", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		if rec.Code != 400 || !strings.Contains(rec.Body.String(), ".pkg file") {
+			t.Fatalf("upload of %s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+
 	// A device type nobody has is refused.
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
