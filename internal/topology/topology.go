@@ -4,6 +4,7 @@ package topology
 
 import (
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 
@@ -25,9 +26,14 @@ type Node struct {
 	Managed bool   `json:"managed"`
 	// Address is where a managed device is reached. For an unmanaged
 	// neighbor it is the LLDP management address, if it sent one.
-	Address string       `json:"address,omitempty"`
-	Error   string       `json:"error,omitempty"`
-	Info    *device.Info `json:"info,omitempty"`
+	Address string `json:"address,omitempty"`
+	// Addresses is every address an unmanaged neighbor may answer on,
+	// the most likely first. The one it advertises is not always one
+	// that can be reached from here. The others are what the managed
+	// devices have seen its MAC address answer for.
+	Addresses []string     `json:"addresses,omitempty"`
+	Error     string       `json:"error,omitempty"`
+	Info      *device.Info `json:"info,omitempty"`
 }
 
 type End struct {
@@ -138,6 +144,24 @@ func nets(devs []Device) []Net {
 	return out
 }
 
+// isMAC tells a MAC address, as NormMAC writes it, from other text. A
+// chassis or port ID can be either.
+func isMAC(s string) bool {
+	if len(s) != 17 {
+		return false
+	}
+	for i, c := range s {
+		if i%3 == 2 {
+			if c != ':' {
+				return false
+			}
+		} else if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
+}
+
 // Build matches LLDP neighbors against the managed devices. A neighbor
 // that is not managed becomes an unmanaged node, so the user can see it
 // and add it.
@@ -171,6 +195,7 @@ func Build(devs []Device) *Graph {
 
 	links := map[string]*Link{}
 	unmanaged := map[string]*Node{}
+	macs := map[string]map[string]bool{} // unmanaged node -> its MAC addresses
 
 	// sighting is one end's view of a link between two managed devices.
 	// The local port is certain. The peer port is a guess from the LLDP
@@ -232,8 +257,18 @@ func Build(devs []Device) *Graph {
 				}
 				unmanaged[id] = &Node{ID: id, Label: label}
 			}
-			if unmanaged[id].Address == "" {
-				unmanaged[id].Address = nb.MgmtAddress
+			for _, a := range nb.MgmtAddresses {
+				if !slices.Contains(unmanaged[id].Addresses, a) {
+					unmanaged[id].Addresses = append(unmanaged[id].Addresses, a)
+				}
+			}
+			for _, m := range []string{nb.ChassisID, device.NormMAC(nb.PortID)} {
+				if isMAC(m) {
+					if macs[id] == nil {
+						macs[id] = map[string]bool{}
+					}
+					macs[id][m] = true
+				}
 			}
 			local, remote := End{d.ID, nb.LocalPort}, End{id, nb.PortID}
 			links[key(local, remote)] = &Link{A: local, B: remote}
@@ -403,7 +438,24 @@ func Build(devs []Device) *Graph {
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		g.Nodes = append(g.Nodes, *unmanaged[id])
+		n := unmanaged[id]
+		// What it advertises comes first. Then the addresses the
+		// managed devices have seen its MAC address answer for, in
+		// their ARP and neighbor tables.
+		for _, d := range devs {
+			if d.Info == nil {
+				continue
+			}
+			for _, h := range d.Info.Heard {
+				if macs[id][h.MAC] && !slices.Contains(n.Addresses, h.IP) {
+					n.Addresses = append(n.Addresses, h.IP)
+				}
+			}
+		}
+		if len(n.Addresses) > 0 {
+			n.Address = n.Addresses[0]
+		}
+		g.Nodes = append(g.Nodes, *n)
 	}
 
 	keys := make([]string, 0, len(links))

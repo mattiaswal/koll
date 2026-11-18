@@ -311,3 +311,40 @@ func TestLinkVLANMismatch(t *testing.T) {
 		}
 	}
 }
+
+// A neighbor advertises one address, and it is not always one that can
+// be reached. The managed device has seen the neighbor's MAC address
+// answer for another one. Both are offered, the advertised one first.
+func TestUnmanagedAddresses(t *testing.T) {
+	g := topology.Build([]topology.Device{{ID: "d1", Address: "192.168.0.1", Info: &device.Info{
+		Hostname:   "tollan",
+		ChassisMAC: "02:00:00:00:00:01",
+		Interfaces: []device.Interface{{Name: "e1", MAC: "02:00:00:00:00:01"}},
+		Neighbors: []device.Neighbor{{
+			LocalPort: "e1", ChassisID: "d6:52:fc:ab:39:0e", PortID: "70:5a:6f:5a:10:bf", SystemName: "nox",
+			MgmtAddress: "10.0.0.2", MgmtAddresses: []string{"10.0.0.2"},
+		}},
+		Heard: []device.Heard{
+			{IP: "192.168.0.2", MAC: "d6:52:fc:ab:39:0e"},
+			{IP: "192.168.0.7", MAC: "02:00:00:00:00:77"}, // someone else
+			{IP: "192.168.3.2", MAC: "70:5a:6f:5a:10:bf"}, // answers with the MAC of the port
+			{IP: "10.0.0.2", MAC: "d6:52:fc:ab:39:0e"},    // known already
+		},
+	}}})
+	for _, n := range g.Nodes {
+		if n.Label != "nox" {
+			continue
+		}
+		want := []string{"10.0.0.2", "192.168.0.2", "192.168.3.2"}
+		if n.Address != "10.0.0.2" || len(n.Addresses) != len(want) {
+			t.Fatalf("address %q, addresses %v, want %v", n.Address, n.Addresses, want)
+		}
+		for i := range want {
+			if n.Addresses[i] != want[i] {
+				t.Fatalf("addresses %v, want %v", n.Addresses, want)
+			}
+		}
+		return
+	}
+	t.Fatal("nox is not on the map")
+}

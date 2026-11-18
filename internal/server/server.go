@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -108,10 +109,34 @@ func (s *Server) probe(ctx context.Context, d project.Device) {
 	s.mu.Unlock()
 }
 
+// reach tries a device on each of the addresses, all at once, and
+// gives the first of them that answers, in the order they were given.
+// A neighbor advertises one address, and that is not always one that
+// can be reached from here.
+func reach(ctx context.Context, like project.Device, addrs []string) (project.Device, probe, bool) {
+	probes := make([]probe, len(addrs))
+	var wg sync.WaitGroup
+	for i, a := range addrs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			probes[i] = read(ctx, project.Device{Address: a, Username: like.Username, Password: like.Password, VerifyTLS: like.VerifyTLS})
+		}()
+	}
+	wg.Wait()
+	for i, a := range addrs {
+		if probes[i].info != nil {
+			return project.Device{Address: a, Username: like.Username, Password: like.Password, VerifyTLS: like.VerifyTLS}, probes[i], true
+		}
+	}
+	return project.Device{}, probe{}, false
+}
+
 // Spread tries the credentials of device from on its LLDP neighbors
-// that are not managed yet. Each one that answers is added, and its
-// neighbors are tried in turn. One that does not answer stays on the
-// map as unmanaged, for the user to add with other credentials.
+// that are not managed yet, on every address they may have. Each one
+// that answers is added, and its neighbors are tried in turn. One that
+// does not answer stays on the map as unmanaged, for the user to add
+// with other credentials.
 func (s *Server) Spread(ctx context.Context, from project.Device) {
 	tried := map[string]bool{}
 	queue := []project.Device{from}
@@ -124,7 +149,7 @@ func (s *Server) Spread(ctx context.Context, from project.Device) {
 		for _, n := range g.Nodes {
 			nodes[n.ID] = n
 		}
-		var cands []project.Device
+		var cands [][]string
 		for _, l := range g.Links {
 			other := l.B.Node
 			if l.B.Node == d.ID {
@@ -133,30 +158,39 @@ func (s *Server) Spread(ctx context.Context, from project.Device) {
 				continue
 			}
 			n := nodes[other]
-			if n.Managed || n.Address == "" || tried[n.Address] {
+			if n.Managed {
 				continue
 			}
-			tried[n.Address] = true
-			cands = append(cands, project.Device{
-				Address: n.Address, Username: d.Username, Password: d.Password, VerifyTLS: d.VerifyTLS,
-			})
+			var addrs []string
+			for _, a := range n.Addresses {
+				if !tried[a] {
+					tried[a] = true
+					addrs = append(addrs, a)
+				}
+			}
+			if len(addrs) > 0 {
+				cands = append(cands, addrs)
+			}
 		}
 
+		found := make([]*project.Device, len(cands))
 		probes := make([]probe, len(cands))
 		var wg sync.WaitGroup
-		for i, c := range cands {
+		for i, addrs := range cands {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				probes[i] = read(ctx, c)
+				if c, p, ok := reach(ctx, d, addrs); ok {
+					found[i], probes[i] = &c, p
+				}
 			}()
 		}
 		wg.Wait()
-		for i, c := range cands {
-			if probes[i].info == nil {
+		for i, c := range found {
+			if c == nil {
 				continue
 			}
-			c, err := s.proj.Add(c)
+			c, err := s.proj.Add(*c)
 			if err != nil {
 				continue
 			}
@@ -222,6 +256,19 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.Username, d.Password, d.VerifyTLS = src.Username, src.Password, src.VerifyTLS
+		// A neighbor from the map. The address it was shown with is
+		// the one it advertises. If it does not answer there, it may
+		// on another of its addresses.
+		for _, n := range s.topology().Graph.Nodes {
+			if n.Managed || !slices.Contains(n.Addresses, d.Address) {
+				continue
+			}
+			addrs := append([]string{d.Address}, slices.DeleteFunc(slices.Clone(n.Addresses), func(a string) bool { return a == d.Address })...)
+			if found, _, ok := reach(r.Context(), d, addrs); ok {
+				d.Address = found.Address
+			}
+			break
+		}
 	}
 	d, err := s.proj.Add(d)
 	if err != nil {

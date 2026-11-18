@@ -84,6 +84,9 @@ export interface Node {
   label: string;
   managed: boolean;
   address?: string;
+  // Every address an unmanaged neighbor may answer on, the first being
+  // the one it advertises.
+  addresses?: string[];
   error?: string;
   info?: Info;
 }

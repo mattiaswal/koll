@@ -86,6 +86,12 @@ on theirs, so one device usually brings in the whole network. A neighbor
 that does not accept the login is drawn dashed and can be added with its
 own.
 
+A device with several addresses advertises one of them over LLDP, and it
+can be one there is no route to from where Koll runs. So every
+address a neighbor may have is tried: all it advertises, and the ones
+the devices already on the map have seen its MAC address answer for, in
+their ARP and IPv6 neighbor tables. The first that answers is used.
+
 The devices and the layout of the map are saved in `network.json`, in
 the directory you start Koll from. Start it somewhere else and you
 get another, empty, project. To keep one in a fixed place, name it:

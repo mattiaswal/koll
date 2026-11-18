@@ -1500,7 +1500,15 @@ function drawPanel() {
   panel.append(el("h2", node.label));
 
   if (!node.managed) {
-    panel.append(facts([["State", "Seen through LLDP, not managed"], ["Address", node.address]]));
+    const others = (node.addresses ?? []).slice(1);
+    panel.append(
+      facts([
+        ["State", "Seen through LLDP, not managed"],
+        ["Address", node.address],
+        // Tried too when it does not answer on the first.
+        ["Also seen on", others.join(", ") || undefined],
+      ]),
+    );
     const link = topo.links.find((l) => l.a.node === node.id || l.b.node === node.id);
     const via = link && (link.a.node === node.id ? link.b.node : link.a.node);
     if (node.address && via) {

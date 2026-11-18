@@ -16,10 +16,12 @@ import (
 
 type graph struct {
 	Nodes []struct {
-		ID      string `json:"id"`
-		Managed bool   `json:"managed"`
-		Address string `json:"address"`
-		Error   string `json:"error"`
+		ID        string   `json:"id"`
+		Label     string   `json:"label"`
+		Managed   bool     `json:"managed"`
+		Address   string   `json:"address"`
+		Addresses []string `json:"addresses"`
+		Error     string   `json:"error"`
 	} `json:"nodes"`
 	Links  []json.RawMessage      `json:"links"`
 	Layout map[string]project.Pos `json:"layout"`
@@ -132,5 +134,51 @@ func TestSpreadStopsAtOtherCredentials(t *testing.T) {
 	// core1, core2, dist1 and access1 answer. dist2 shows up dashed.
 	if managed != 4 || len(g.Nodes) != 5 {
 		t.Fatalf("got %d managed of %d nodes, want 4 of 5", managed, len(g.Nodes))
+	}
+}
+
+// A neighbor that advertises an address with no way to it is still
+// found, on another of its addresses. That goes for finding it from a
+// neighbor and for adding it by hand from the map.
+func TestSpreadTriesEveryAddress(t *testing.T) {
+	n := sim.Demo()
+	n.Devices[3].Advertise = []string{"127.0.0.1:1"} // dist2, the only way to access2
+	n.Start()
+	defer n.Close()
+
+	proj, _ := project.Open("")
+	s := server.New(proj, fstest.MapFS{})
+	g := call(t, s, "POST", "/api/devices", map[string]string{
+		"address": n.Devices[0].Address(), "username": sim.User, "password": sim.Pass,
+	}, 200)
+	for _, node := range g.Nodes {
+		if !node.Managed || node.Error != "" {
+			t.Fatalf("not found on its other address: %+v", node)
+		}
+	}
+	if len(g.Nodes) != 6 {
+		t.Fatalf("got %d nodes, want 6", len(g.Nodes))
+	}
+
+	var dist2 string
+	for _, node := range g.Nodes {
+		if node.Label == "dist2" {
+			dist2 = node.ID
+		}
+	}
+	g = call(t, s, "DELETE", "/api/devices/"+dist2, nil, 200)
+	for _, node := range g.Nodes {
+		if node.Label != "dist2" {
+			continue
+		}
+		if node.Managed || node.Address != "127.0.0.1:1" || len(node.Addresses) != 2 {
+			t.Fatalf("dist2 after removal: %+v", node)
+		}
+		g = call(t, s, "POST", "/api/devices", map[string]string{"address": node.Address, "like": "d1"}, 200)
+	}
+	for _, node := range g.Nodes {
+		if node.Label == "dist2" && (!node.Managed || node.Error != "" || node.Address != n.Devices[3].Address()) {
+			t.Fatalf("dist2 added by hand: %+v", node)
+		}
 	}
 }

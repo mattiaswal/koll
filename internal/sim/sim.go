@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -52,6 +53,10 @@ type Device struct {
 	DropRestarts int
 	// Modules overrides the YANG module list.
 	Modules []string
+	// Advertise is addresses the device sends over LLDP ahead of the
+	// one it answers on, as a device does that has several and picks
+	// one the manager has no route to.
+	Advertise []string
 
 	index int
 	wifi  map[string]*radio // wifi ports by name
@@ -440,7 +445,11 @@ func (d *Device) oper(node string) (any, bool) {
 				"system-name":     pe.dev.Name,
 			}
 			if pe.dev.srv != nil {
-				remote["management-address"] = []obj{{"address-subtype": "ipv4", "address": pe.dev.Address()}}
+				var mgmt []obj
+				for _, a := range append(slices.Clone(pe.dev.Advertise), pe.dev.Address()) {
+					mgmt = append(mgmt, obj{"address-subtype": "ipv4", "address": a})
+				}
+				remote["management-address"] = mgmt
 			}
 			ports = append(ports, obj{
 				"name":                p,

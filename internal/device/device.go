@@ -35,6 +35,9 @@ type Info struct {
 	Modules    int         `json:"modules"`
 	Interfaces []Interface `json:"interfaces"`
 	Neighbors  []Neighbor  `json:"neighbors"`
+	// Heard is not sent to the page. It is there to find more
+	// addresses for a neighbor than the one it advertises.
+	Heard []Heard `json:"-"`
 	// Software is nil for a device that does not report it.
 	Software *Software `json:"software,omitempty"`
 	// Config is "saved" when the running config is the same as the
@@ -107,6 +110,28 @@ type ipOper struct {
 		IP     string `json:"ip"`
 		Prefix int    `json:"prefix-length"`
 	} `json:"address"`
+	Neighbor []struct {
+		IP  string `json:"ip"`
+		MAC string `json:"link-layer-address"`
+	} `json:"neighbor"`
+}
+
+// heard is the neighbor table as addresses to try. Link-local ones are
+// left out, they cannot be reached from elsewhere.
+func (o ipOper) heard() []Heard {
+	var out []Heard
+	for _, n := range o.Neighbor {
+		ip, err := netip.ParseAddr(n.IP)
+		if err != nil || ip.IsLinkLocalUnicast() || n.MAC == "" {
+			continue
+		}
+		a := ip.String()
+		if ip.Is6() {
+			a = "[" + a + "]"
+		}
+		out = append(out, Heard{IP: a, MAC: NormMAC(n.MAC)})
+	}
+	return out
 }
 
 func (o ipOper) addresses() []string {
@@ -222,6 +247,17 @@ type Neighbor struct {
 	PortID      string `json:"portId"`
 	SystemName  string `json:"systemName,omitempty"`
 	MgmtAddress string `json:"mgmtAddress,omitempty"`
+	// MgmtAddresses is all the addresses the neighbor advertises, the
+	// best first. MgmtAddress is the first of them.
+	MgmtAddresses []string `json:"mgmtAddresses,omitempty"`
+}
+
+// Heard is an address the device has seen in use on one of its
+// networks, with the MAC address that answered for it. It is a line of
+// the ARP table, or of the neighbor table for IPv6.
+type Heard struct {
+	IP  string `json:"ip"`
+	MAC string `json:"mac"`
 }
 
 // Probe reads Info from a device. Only the hostname and interface reads
@@ -326,6 +362,7 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 		}
 		sort.Slice(out.VLANs, func(a, b int) bool { return out.VLANs[a].VID < out.VLANs[b].VID })
 		info.Interfaces = append(info.Interfaces, out)
+		info.Heard = append(info.Heard, append(i.IPv4.heard(), i.IPv6.heard()...)...)
 	}
 	sort.Slice(info.Interfaces, func(a, b int) bool {
 		return natLess(info.Interfaces[a].Name, info.Interfaces[b].Name)
@@ -404,7 +441,10 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 					for _, m := range r.Mgmt {
 						addrs = append(addrs, m.Address)
 					}
-					n.MgmtAddress = mgmtAddress(addrs)
+					n.MgmtAddresses = mgmtAddresses(addrs)
+					if len(n.MgmtAddresses) > 0 {
+						n.MgmtAddress = n.MgmtAddresses[0]
+					}
 					info.Neighbors = append(info.Neighbors, n)
 				}
 			}
@@ -468,42 +508,34 @@ func (m yangModule) addTo(set map[string]bool) {
 	}
 }
 
-// mgmtAddress picks the address to reach a neighbor on from what it
-// advertises over LLDP. The YANG model has the address as raw bytes in
-// hex, C0A80001 for 192.168.0.1, and Infix sends it that way. An address
-// in ordinary text is taken as it is. IPv4 is preferred. A link-local
-// address is of no use without knowing the interface and is left out.
-func mgmtAddress(addrs []string) string {
-	best := ""
+// mgmtAddresses turns what a neighbor advertises over LLDP into the
+// addresses it may be reached on, the best first. The YANG model has
+// the address as raw bytes in hex, C0A80001 for 192.168.0.1, and Infix
+// sends it that way. An address in ordinary text is taken as it is.
+// IPv4 comes first. A link-local address is of no use without knowing
+// the interface and is left out.
+func mgmtAddresses(addrs []string) []string {
+	var v4, rest []string
 	for _, a := range addrs {
 		a = strings.TrimSpace(a)
-		if raw, err := hex.DecodeString(a); err == nil && (len(raw) == 4 || len(raw) == 16) {
-			ip, _ := netip.AddrFromSlice(raw)
-			if ip.IsLinkLocalUnicast() {
-				continue
-			}
-			if ip.Is4() {
-				return ip.String()
-			}
-			if best == "" {
-				best = "[" + ip.String() + "]"
-			}
-			continue
+		ip, err := netip.ParseAddr(a)
+		if raw, herr := hex.DecodeString(a); herr == nil && (len(raw) == 4 || len(raw) == 16) {
+			ip, _ = netip.AddrFromSlice(raw)
+			err = nil
 		}
-		if ip, err := netip.ParseAddr(a); err == nil {
-			if ip.IsLinkLocalUnicast() {
-				continue
+		switch {
+		case err != nil:
+			if a != "" {
+				rest = append(rest, a)
 			}
-			if ip.Is4() {
-				return a
-			}
-			a = "[" + a + "]"
-		}
-		if best == "" && a != "" {
-			best = a
+		case ip.IsLinkLocalUnicast():
+		case ip.Is4():
+			v4 = append(v4, ip.String())
+		default:
+			rest = append(rest, "["+ip.String()+"]")
 		}
 	}
-	return best
+	return append(v4, rest...)
 }
 
 // configState compares the running and the startup datastore. They are
