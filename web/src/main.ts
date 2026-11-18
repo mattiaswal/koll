@@ -133,6 +133,10 @@ let vlan: VlanDraft | null = null;
 
 cytoscape.use(fcose);
 
+// labelWidth is how wide the text in the middle of a link may be before
+// it wraps.
+const labelWidth = 100;
+
 const cy = cytoscape({
   container: $("#map"),
   minZoom: 0.1,
@@ -227,6 +231,9 @@ function applyStyle() {
         "curve-style": "bezier",
         label: "data(vlans)",
         "text-rotation": "autorotate",
+        // A long list of VLANs wraps instead of asking for a long link.
+        "text-wrap": "wrap",
+        "text-max-width": `${labelWidth}px`,
         "source-label": "data(aPort)",
         "target-label": "data(bPort)",
         "source-text-offset": 42,
@@ -296,7 +303,8 @@ function render(t: api.Topology) {
           target: l.b.node,
           aPort: l.a.port ?? "",
           bPort: l.b.port ?? "",
-          vlans: [wifiText(l), passing(l).length ? `VLAN ${ranges(passing(l))}` : ""].filter(Boolean).join(", "),
+          // Spaces in the list, so a long one can wrap onto more lines.
+          vlans: [wifiText(l), passing(l).length ? `VLAN ${ranges(passing(l)).replace(/,/g, ", ")}` : ""].filter(Boolean).join(", "),
         },
         classes: [l.mismatch ? "mismatch" : "", l.wifi ? "wifi" : ""].join(" "),
       })),
@@ -373,9 +381,21 @@ function crossings() {
 // arrange lays the whole map out. One run of a layout can come out
 // tangled, so it is run a number of times from different starts, and
 // the result with the fewest crossing links is kept. Among equals, the
-// one with the most even link lengths wins, since that looks tidiest.
+// one that fills the map view best wins. That one is zoomed out the
+// least, so its text is the largest.
 function arrange() {
   if (cy.nodes().empty()) return;
+  const length = (e: cytoscape.EdgeSingular) => Math.hypot(e.source().position().x - e.target().position().x, e.source().position().y - e.target().position().y);
+  // How long a link has to be for what is written on it: the port name
+  // at each end and the VLANs in the middle, with air between them.
+  const want = (e: cytoscape.EdgeSingular) => {
+    const wide = (s: unknown) => String(s ?? "").length * 5.5;
+    // The two devices, the way out to each port name, half of each port
+    // name, since it sits centred there, the VLANs and some air.
+    return Math.max(170, 58 + 2 * 42 + (wide(e.data("aPort")) + wide(e.data("bPort"))) / 2 + Math.min(labelWidth, wide(e.data("vlans"))) + 30);
+  };
+  // The links are all asked to be of one length. Asking for a length
+  // per link, after its text, tangles the map.
   const run = (randomize: boolean) =>
     cy
       .layout({
@@ -392,13 +412,50 @@ function arrange() {
         numIter: 5000,
       } as cytoscape.LayoutOptions)
       .run();
-  const uneven = () => {
-    const len = cy.edges().map((e) => Math.hypot(e.source().position().x - e.target().position().x, e.source().position().y - e.target().position().y));
-    const mean = len.reduce((a, b) => a + b, 0) / (len.length || 1);
-    return len.reduce((a, b) => a + (b - mean) ** 2, 0) / (len.length || 1) / (mean * mean || 1);
+
+  // place scales and turns what the layout made, and puts it on the
+  // map. It gives back the zoom the result can be shown at.
+  //
+  // The scale is the one where the tightest link between two switches
+  // just has room for its text, so the map is as small as it can be.
+  // There are limits to it both ways, so that one odd link does not
+  // push the map apart or the devices into each other.
+  //
+  // A device at the end of a single link, such as a host, is left out
+  // of that and moved out along its link as far as the text needs. Else
+  // one host on a link with much text would make the whole map larger.
+  //
+  // The turn is the one that fits the shape of the map view best, so a
+  // long row of switches lies along the long side of it.
+  const place = () => {
+    const leaf = (n: cytoscape.NodeSingular) => n.connectedEdges().length === 1;
+    const inner = cy.edges().toArray().filter((e) => !leaf(e.source()) && !leaf(e.target()));
+    const scale = Math.min(2.5, Math.max(0.6, ...inner.map((e) => want(e) / (length(e) || 1))));
+    cy.nodes().forEach((n) => void n.position({ x: n.position().x * scale, y: n.position().y * scale }));
+    cy.nodes()
+      .filter(leaf)
+      .forEach((n) => {
+        const e = n.connectedEdges()[0];
+        const from = (e.source().same(n) ? e.target() : e.source()).position();
+        const len = length(e) || 1;
+        // As far out as the text needs, and not much further.
+        const to = Math.max(want(e), Math.min(len, 1.3 * want(e))) / len;
+        n.position({ x: from.x + (n.position().x - from.x) * to, y: from.y + (n.position().y - from.y) * to });
+      });
+    const at = cy.nodes().map((n) => ({ n, ...n.position() }));
+    const air = 200; // the devices at the rim and their labels
+    let top = { zoom: 0, c: 1, s: 0 };
+    for (let deg = 0; deg < 180; deg += 15) {
+      const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
+      const span = (v: number[]) => Math.max(...v) - Math.min(...v) + air;
+      const zoom = Math.min(cy.width() / span(at.map((p) => p.x * c - p.y * s)), cy.height() / span(at.map((p) => p.x * s + p.y * c)));
+      if (zoom > top.zoom) top = { zoom, c, s };
+    }
+    for (const p of at) p.n.position({ x: p.x * top.c - p.y * top.s, y: p.x * top.s + p.y * top.c });
+    return Math.min(1, top.zoom);
   };
 
-  let best: { cross: number; uneven: number; pos: Map<string, api.Pos> } | null = null;
+  let best: { cross: number; zoom: number; pos: Map<string, api.Pos> } | null = null;
   const size = 200 * Math.sqrt(cy.nodes().length);
   for (let attempt = 0; attempt < 12; attempt++) {
     if (attempt === 0) {
@@ -408,9 +465,11 @@ function arrange() {
       cy.nodes().forEach((n) => void n.position({ x: Math.random() * size, y: Math.random() * size }));
       run(false);
     }
-    const got = { cross: crossings(), uneven: uneven(), pos: new Map<string, api.Pos>() };
+    // Counted after the placing, which moves the hosts.
+    const zoom = place();
+    const got = { cross: crossings(), zoom, pos: new Map<string, api.Pos>() };
     cy.nodes().forEach((n) => void got.pos.set(n.id(), { ...n.position() }));
-    if (!best || got.cross < best.cross || (got.cross === best.cross && got.uneven < best.uneven)) best = got;
+    if (!best || got.cross < best.cross || (got.cross === best.cross && got.zoom > best.zoom)) best = got;
   }
   cy.nodes().forEach((n) => void n.position(best!.pos.get(n.id())!));
   fitView();
