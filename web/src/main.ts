@@ -1708,7 +1708,12 @@ function showError(e: unknown) {
 // run performs one API call that returns the new topology, with the
 // buttons disabled while it is in flight.
 async function run(fn: () => Promise<api.Topology>) {
-  const buttons = document.querySelectorAll<HTMLButtonElement>("button");
+  // Each button gets back the state it had. One that was off for a
+  // reason of its own, such as the upgrade form while an upgrade runs,
+  // must not come back on. Buttons that the redraw makes are new and
+  // are left as they were made.
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>("button")];
+  const was = buttons.map((b) => b.disabled);
   buttons.forEach((b) => (b.disabled = true));
   const s = $("#status");
   s.className = "";
@@ -1719,7 +1724,7 @@ async function run(fn: () => Promise<api.Topology>) {
   } catch (e) {
     showError(e);
   } finally {
-    document.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.disabled = false));
+    buttons.forEach((b, i) => (b.disabled = was[i]));
   }
 }
 

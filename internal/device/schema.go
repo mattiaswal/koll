@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mattiaswal/koll/internal/restconf"
 )
@@ -22,6 +23,8 @@ var schemas sync.Map // content-id -> *schema
 type schema struct {
 	once     sync.Once
 	presence map[string]bool // names of presence containers, nil if unknown
+	// failed is when fetching the models did not work, zero when it did.
+	failed time.Time
 }
 
 // presenceContainers returns the names of the presence containers in
@@ -85,14 +88,24 @@ func presenceContainers(ctx context.Context, c *restconf.Client) map[string]bool
 		// be missed, so it has to be all of them.
 		if fetched == len(files) && fetched > 0 {
 			s.presence = names
+		} else {
+			s.failed = time.Now()
 		}
 	})
-	if s.presence == nil {
-		// Do not remember a failure. The next read may do better.
-		schemas.Delete(lib.Library.ContentID)
+	// A failure is remembered for a while, and then tried again. Every
+	// read of the device would else ask for every model again, several
+	// hundred requests to a device that has just shown it is slow or
+	// does not serve them. Only this entry is dropped, not a newer one
+	// that another read has put in its place.
+	if s.presence == nil && time.Since(s.failed) > schemaRetry {
+		schemas.CompareAndDelete(lib.Library.ContentID, s)
 	}
 	return s.presence
 }
+
+// schemaRetry is how long a device is left alone after its models could
+// not be fetched.
+var schemaRetry = 5 * time.Minute
 
 type yangFile struct {
 	Name      string     `json:"name"`

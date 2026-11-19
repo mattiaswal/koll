@@ -328,6 +328,10 @@ func (s *Server) removeDevice(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	delete(s.probes, id)
 	s.mu.Unlock()
+	s.alarms.mu.Lock()
+	delete(s.alarms.clients, id)
+	delete(s.alarms.stamps, id)
+	s.alarms.mu.Unlock()
 	reply(w, s.topology())
 }
 

@@ -118,6 +118,7 @@ func TestAddressRefusals(t *testing.T) {
 		{"taken on another interface", "core1", "e6", "10.0.0.1/24", false, "already used by core1"},
 		{"same network twice on a device", "access1", "e7", "10.0.0.99/24", false, "cannot be in the same network"},
 		{"not in config", "access1", "e7", "172.16.9.9/24", true, "is not set in the configuration"},
+		{"same address, another prefix length", "access1", "vlan1", "10.0.0.5/16", false, "Remove it first"},
 	} {
 		var p addrPlan
 		post(t, s, "/api/address/plan", addrReq(ids[tc.node], tc.port, tc.addr, tc.remove), &p, 200)

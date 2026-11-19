@@ -95,9 +95,10 @@ func (s *Server) planAddress(ctx context.Context, req addressRequest) (*addressP
 	}
 
 	inConfig := false
+	var has netip.Prefix // the address as it is configured, with its prefix length
 	for _, a := range configuredOn {
-		if h, err := netip.ParsePrefix(a); err == nil {
-			inConfig = inConfig || h.Addr() == ip
+		if h, err := netip.ParsePrefix(a); err == nil && h.Addr() == ip {
+			inConfig, has = true, h
 		}
 	}
 
@@ -115,6 +116,12 @@ func (s *Server) planAddress(ctx context.Context, req addressRequest) (*addressP
 		return p, d, nil
 	}
 
+	if inConfig && has.Bits() != pfx.Bits() {
+		// The same address in a network of another size is another
+		// setting, not one that is there already.
+		p.Error = fmt.Sprintf("%s is set on %s already, as %s. Remove it first to give it another prefix length.", ip, req.Port, has)
+		return p, d, nil
+	}
 	if inConfig {
 		return p, d, nil // nothing to do
 	}
