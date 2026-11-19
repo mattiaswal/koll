@@ -60,6 +60,9 @@ type Device struct {
 	// LateBootOrder is how long after the installer is done the boot
 	// order shows what it wrote.
 	LateBootOrder time.Duration
+	// NoStreams makes the device refuse subscriptions to
+	// notifications, as Infix did before it served the streams.
+	NoStreams bool
 	// OnWrite is called when the device gets a change to its
 	// configuration, before it takes it.
 	OnWrite func()
@@ -75,6 +78,10 @@ type Device struct {
 	peers map[string]peer
 	srv   *httptest.Server
 	ssh   net.Listener
+
+	subMu sync.Mutex
+	subs  map[string]*subscription // streams that clients have asked for
+	nsub  int
 
 	mu       sync.Mutex
 	ifcfg    map[string]obj // running interface config by name
@@ -648,13 +655,25 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	if time.Now().Before(d.sw.downUntil) {
+	down := time.Now().Before(d.sw.downUntil)
+	d.mu.Unlock()
+	if down {
 		// Restarting. A real device would not answer at all.
 		fail(w, http.StatusServiceUnavailable, "operation-failed", "restarting")
 		return
 	}
+	// A stream stays open, so it is served without the lock that a
+	// request is otherwise handled under.
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/ietf-subscribed-notifications:establish-subscription":
+		d.subscribe(w, r)
+		return
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/streams/subscribed/"):
+		d.stream(w, r)
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/infix-system:install-bundle":
 		var in struct {
@@ -702,6 +721,7 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "invalid-value", err.Error())
 			return
 		}
+		d.tell("/ietf-interfaces:interfaces/interface", true)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case r.Method == http.MethodGet && r.URL.Path == ifPath && r.URL.Query().Get("content") == "config":

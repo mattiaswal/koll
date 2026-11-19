@@ -61,6 +61,10 @@ func (s *Server) pollAlarmsOnce(ctx context.Context) {
 		if info == nil || !info.HasAlarms {
 			continue
 		}
+		// A device with a stream open tells about its alarms itself.
+		if s.streaming(d.ID) {
+			continue
+		}
 		a := &s.alarms
 		a.mu.Lock()
 		c := a.clients[d.ID]
@@ -102,6 +106,7 @@ func (s *Server) pollAlarmsOnce(ctx context.Context) {
 			a.stamps[d.ID] = stamp
 			a.seq++
 			a.mu.Unlock()
+			s.changed()
 		}()
 	}
 	wg.Wait()

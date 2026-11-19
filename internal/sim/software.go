@@ -63,6 +63,7 @@ func (d *Device) Away(dur time.Duration) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.sw.downUntil = time.Now().Add(dur)
+	d.dropStreams()
 }
 
 // BootTime is when the device last started.
@@ -176,6 +177,7 @@ func (d *Device) SpareFirst() {
 // as when new software does not start and the bootloader falls back.
 func (d *Device) restart() {
 	sw := d.sw
+	d.dropStreams()
 	sw.downUntil = time.Now().Add(120 * time.Millisecond)
 	// A real device takes half a minute or more to start. The fake one
 	// is back in a moment, to keep the tests short, but its boot time

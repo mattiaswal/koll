@@ -28,6 +28,8 @@ See the network:
 - What every link carries: speed, VLANs, spanning tree state, signal.
 - The IP addresses and networks in use, and who is on each.
 - Alarms, on the device that has them, as they happen.
+- Changes as they happen: a link that goes down, a neighbor that
+  appears, a setting someone else changed. No refresh needed.
 - Which devices have changes that are not saved to startup.
 
 Change the network:
@@ -114,7 +116,8 @@ several, and start Koll with the one you want.
 | `-listen` | `127.0.0.1:8080` | Where the UI is served. |
 | `-host` | | Host names the UI may be opened under, with commas between. |
 | `-project` | `network.json` | The project file. |
-| `-alarm-poll` | `10s` | How often to look for changed alarms. `0` turns it off. |
+| `-watch` | `true` | Follow each device and show changes as they happen. |
+| `-alarm-poll` | `10s` | How often to look for changed alarms on a device that cannot be followed. `0` turns it off. |
 | `-qemu` | | Run against Infix in QEMU, see below. |
 | `-qemu-bridge` | `virbr0` | Host bridge for the virtual machines. |
 | `-sim` | | Run against built-in fake devices, see below. |
@@ -241,9 +244,30 @@ access port meets a plain port. Anything else is marked.
 
 ### What is current and what is not
 
-Alarms follow along while a page is open, within about fifteen seconds.
-Everything else is read when Koll starts, when you press Refresh, and
-after a change made with Koll.
+The map follows the network by itself. Koll holds a
+notification stream open to each device, RESTCONF over server-sent
+events, and the device says when something on it changes: an interface
+or its addresses, the LLDP neighbors, the alarms, or the configuration.
+Koll then reads that device again, and the page is told over a
+stream of its own. A change shows in under a second on a network where
+the devices answer quickly. Nothing is asked for on a timer, so a
+network where nothing happens is left alone.
+
+While you type in a field, have a menu open or drag a device, the page
+waits with what is new until you are done.
+
+This needs a device that serves the streams and tells about changes to
+its state. Infix does with the changes planned for v26.11, and an older
+Infix does neither.
+For such a device the alarms follow along within about fifteen seconds
+while a page is open, and everything else is read when Koll
+starts, when you press Refresh, and after a change made with
+Koll. It is asked again every five minutes, so it is followed
+once it has been upgraded.
+
+A device that stops answering shows as unreachable when its stream
+breaks. That can take a couple of minutes for a device that just goes
+silent, since a quiet stream is normal.
 
 ## VLAN between two ends
 
@@ -357,9 +381,11 @@ Infix raises an alarm for every port that is switched on and has no
 link. A switch with unused ports therefore always has alarms, until
 those ports are switched off, which is what Disable unused ports is for.
 
-While a page is open, each device is asked every ten seconds when its
-alarm list last changed and how many alarms it has. That is one small
-request. The alarms are read again only where the answer is new.
+A device that can be followed says when its alarms change, see
+[What is current and what is not](#what-is-current-and-what-is-not).
+One that cannot is asked every ten seconds, while a page is open, when
+its alarm list last changed and how many alarms it has. That is one
+small request. The alarms are read again only where the answer is new.
 
 Koll does not acknowledge, close or shelve alarms.
 

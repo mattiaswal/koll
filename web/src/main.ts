@@ -29,41 +29,67 @@ function alarmLabel(n: api.Node) {
   return count ? [`\u26a0 ${count} ${count === 1 ? "alarm" : "alarms"}`] : [];
 }
 
-// The alarms are kept current between refreshes. The server looks for
-// changes on the devices, and this asks the server. Only what shows
-// alarms is redrawn: the glow and the line under each device, the count
-// in the top bar and, unless the user is in the middle of something
-// there, the side panel.
-let alarmSeq = -1;
-async function followAlarms() {
-  if (document.hidden) return;
-  let r;
-  try {
-    r = await api.getAlarms();
-  } catch {
-    return; // the server is away, the next round may do better
-  }
-  if (r.seq === alarmSeq) return;
-  const first = alarmSeq < 0;
-  alarmSeq = r.seq;
-  if (first) return; // what is on the page was read a moment ago
-  for (const n of topo.nodes) {
-    if (!n.info || !(n.id in r.alarms)) continue;
-    n.info.alarms = r.alarms[n.id];
-    const node = cy.getElementById(n.id);
-    node.removeClass("alarm-critical alarm-major alarm-minor alarm-warning alarm-indeterminate");
-    const cls = alarmClass(n);
-    if (cls) node.addClass(cls);
-    node.data("label", [n.label, ...netLabel(n.id), ...alarmLabel(n)].join("\n"));
-  }
-  showStatus();
-  // Redrawing the panel would take the cursor out of a field the user
-  // is typing in, and close a menu that is open.
-  const busy = document.activeElement?.closest("#panel input, #panel select, #panel textarea");
-  if (!busy) renderPanel();
+// The map follows the network by itself. The server holds a stream open
+// to every device and is told when something on one changes. This page
+// holds a stream open to the server, and reads the topology again when
+// the server says that it is no longer what the page has.
+//
+// Redrawing takes the cursor out of a field the user is typing in,
+// closes a menu that is open and lets go of a device that is being
+// dragged. So while any of that goes on, the news waits.
+let seen = -1; // the number of the state the page shows
+let stale = false; // the server has something newer
+let working = 0; // requests of the user's own that are under way
+let live: EventSource | null = null;
+
+function inTheMiddle() {
+  return working > 0 || cy.nodes(":grabbed").nonempty() || !!document.activeElement?.closest("#panel input, #panel select, #panel textarea");
 }
-setInterval(followAlarms, 5000);
-document.addEventListener("visibilitychange", followAlarms);
+
+async function catchUp() {
+  if (!stale || document.hidden || inTheMiddle()) return;
+  stale = false;
+  try {
+    render(await api.getTopology());
+  } catch {
+    stale = true; // the server is away, the next round may do better
+  }
+}
+// What had to wait is shown once the user is done.
+setInterval(catchUp, 1000);
+
+// A page that nobody looks at does not listen. The server takes an open
+// stream as someone watching, and leaves the devices more alone when
+// nobody is.
+function listen() {
+  if (document.hidden) {
+    live?.close();
+    live = null;
+    return;
+  }
+  if (live) return;
+  live = new EventSource("/api/events");
+  live.onmessage = (m) => {
+    const seq = JSON.parse(m.data).seq as number;
+    // The first number is of the state the page has just read. After
+    // that, another number is news.
+    if (seen !== -1 && seq !== seen) stale = true;
+    seen = seq;
+    catchUp();
+  };
+  // The browser opens a broken stream again by itself. The server may
+  // have been started again in between, and its numbers with it, so
+  // what it then has counts as news whatever the number.
+  live.onerror = () => {
+    if (seen !== -1) seen = -2;
+  };
+}
+document.addEventListener("visibilitychange", () => {
+  // Things may have happened while the page was not listening.
+  if (!document.hidden && seen !== -1) stale = true;
+  listen();
+  catchUp();
+});
 
 // netLabel is the lines under a device name on the map: its IPv4
 // addresses with prefix length, cut short when there are many.
@@ -1718,12 +1744,14 @@ async function run(fn: () => Promise<api.Topology>) {
   const s = $("#status");
   s.className = "";
   s.textContent = "Working…";
+  working++;
   try {
     render(await fn());
     showStatus();
   } catch (e) {
     showError(e);
   } finally {
+    working--;
     buttons.forEach((b, i) => (b.disabled = was[i]));
   }
 }
@@ -1769,4 +1797,4 @@ $("#vlan").addEventListener("click", () => {
   renderPanel();
 });
 
-run(api.getTopology);
+run(api.getTopology).then(listen);
