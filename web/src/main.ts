@@ -256,8 +256,9 @@ function applyStyle() {
       },
     },
     // A device with alarms glows in the colour of its worst alarm.
-    // What the user is doing right now, a path or a picked network,
-    // takes over the glow while it lasts.
+    // The glow is for alarms and nothing else. A picked network or a
+    // path would otherwise hide them, and a network stays picked long
+    // after the list it was picked in is out of sight.
     ...(["indeterminate", "warning", "minor", "major", "critical"].map((sev) => ({
       selector: `node.alarm-${sev}`,
       style: {
@@ -268,8 +269,10 @@ function applyStyle() {
       },
     })) as cytoscape.StylesheetJsonBlock[]),
     { selector: "node.infix.error", style: { "underlay-color": css("--bad"), "underlay-opacity": 0.45 } },
-    { selector: "node.infix.net", style: { "underlay-color": css("--ok"), "underlay-opacity": 0.45 } },
-    { selector: "node.infix.path", style: { "underlay-color": css("--accent"), "underlay-opacity": 0.55 } },
+    // The devices of a picked network, and those on the path of a VLAN
+    // that is being set up, get a ring outside the glow.
+    { selector: "node.infix.net", style: { "outline-width": 3, "outline-color": css("--ok"), "outline-offset": 12, "outline-opacity": 1 } },
+    { selector: "node.infix.path", style: { "outline-width": 4, "outline-color": css("--accent"), "outline-offset": 12, "outline-opacity": 1 } },
     // Running config that is not saved to startup.
     { selector: "node.unsaved", style: { "border-width": 3, "border-color": css("--warn"), "border-style": "dashed" } },
     // A frame, so a selected device still shows its glow.
