@@ -60,6 +60,9 @@ type Device struct {
 	// LateBootOrder is how long after the installer is done the boot
 	// order shows what it wrote.
 	LateBootOrder time.Duration
+	// OnWrite is called when the device gets a change to its
+	// configuration, before it takes it.
+	OnWrite func()
 	// Modules overrides the YANG module list.
 	Modules []string
 	// Advertise is addresses the device sends over LLDP ahead of the
@@ -691,6 +694,9 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/yang-data+json")
 	switch {
 	case r.Method == http.MethodPatch && r.URL.Path == ifPath:
+		if d.OnWrite != nil {
+			d.OnWrite()
+		}
 		body, _ := io.ReadAll(r.Body)
 		if err := d.patchInterfaces(body); err != nil {
 			fail(w, http.StatusBadRequest, "invalid-value", err.Error())

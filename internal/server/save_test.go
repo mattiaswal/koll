@@ -56,3 +56,14 @@ func TestUnsavedConfig(t *testing.T) {
 
 	post(t, s, "/api/save", map[string]any{"nodes": []string{"nope"}}, nil, 400)
 }
+
+// A save that names a device that is gone is refused before any device
+// is saved, not with saves on the others under way.
+func TestSaveWithUnknownDevice(t *testing.T) {
+	s, n, ids := demo(t)
+	post(t, s, "/api/vlan/apply", request(ids, "core1", "e5", "core1", "e6", 30), nil, 200)
+	post(t, s, "/api/save", map[string]any{"nodes": []string{ids["core1"], "nope"}}, nil, 400)
+	if dev(n, "core1").Saved() {
+		t.Fatal("core1 was saved by a request that was refused")
+	}
+}

@@ -37,11 +37,8 @@ func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
 	for i, d := range devs {
 		// The file is named after the hostname when the device has
 		// been read, which is what people know it by.
-		name := d.Address
 		s.mu.Lock()
-		if p := s.probes[d.ID]; p.info != nil && p.info.Hostname != "" {
-			name = p.info.Hostname
-		}
+		name := labelOf(d, s.probes[d.ID].info)
 		s.mu.Unlock()
 		results[i].name = name
 

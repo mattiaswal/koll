@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -545,5 +546,27 @@ func TestVLANLoopOnBridgeWithoutSTP(t *testing.T) {
 	post(t, s, "/api/vlan/apply", redundant(ids, "dist1", "e5", "dist2", "e5", 40), &res, 200)
 	if o := res.Results[0]; o.Label != "dist1" || o.Status != "failed" || !strings.Contains(o.Error, "did not put it into effect") {
 		t.Errorf("stuck switch: %+v", o)
+	}
+}
+
+// A page that is closed while a VLAN is being applied does not leave
+// the VLAN on some of the switches and not on the rest.
+func TestVLANAppliedThoughPageIsClosed(t *testing.T) {
+	s, n, ids := demo(t)
+	ctx, closed := context.WithCancel(t.Context())
+	// The page goes away as the first switch is being written.
+	dev(n, "access1").OnWrite = closed
+	dev(n, "dist1").OnWrite = closed
+
+	raw, _ := json.Marshal(request(ids, "access1", "e5", "access2", "e6", 10))
+	req := httptest.NewRequest("POST", "/api/vlan/apply", bytes.NewReader(raw)).WithContext(ctx)
+	s.ServeHTTP(httptest.NewRecorder(), req)
+	if ctx.Err() == nil {
+		t.Fatal("the request was never cancelled, the test proves nothing")
+	}
+	for _, name := range []string{"access1", "dist1", "dist2", "access2"} {
+		if tagged, untagged := vlanOf(dev(n, name), 10); len(tagged)+len(untagged) == 0 {
+			t.Errorf("%s did not get the VLAN", name)
+		}
 	}
 }

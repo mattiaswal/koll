@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"strings"
 	"time"
 
@@ -43,14 +41,7 @@ type addressPlan struct {
 
 // hostOf is the host part of a device address as an IP, if it is one.
 func hostOf(address string) (netip.Addr, bool) {
-	host := address
-	if u, err := url.Parse(address); err == nil && u.Host != "" {
-		host = u.Host
-	}
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	ip, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	ip, err := netip.ParseAddr(hostPart(address))
 	return ip.Unmap(), err == nil
 }
 
@@ -90,10 +81,7 @@ func (s *Server) planAddress(ctx context.Context, req addressRequest) (*addressP
 	if info == nil {
 		return nil, d, fmt.Errorf("the device cannot be read: %s", probes[d.ID].err)
 	}
-	p := &addressPlan{Label: info.Hostname, Changes: []string{}, prefix: pfx}
-	if p.Label == "" {
-		p.Label = d.Address
-	}
+	p := &addressPlan{Label: labelOf(d, info), Changes: []string{}, prefix: pfx}
 	var bridge string
 	var configuredOn []string
 	found := false
@@ -230,7 +218,7 @@ func (s *Server) applyAddress(w http.ResponseWriter, r *http.Request) {
 		reply(w, res)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(writing(r), 40*time.Second)
 	defer cancel()
 	c := s.client(d)
 	family := "ietf-ip:ipv4"

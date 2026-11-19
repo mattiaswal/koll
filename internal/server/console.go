@@ -23,14 +23,7 @@ import (
 // sshAddr is where a device takes SSH: the host of its RESTCONF address
 // on port 22.
 func sshAddr(address string) string {
-	host := address
-	if u, err := url.Parse(address); err == nil && u.Host != "" {
-		host = u.Host
-	}
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	return net.JoinHostPort(strings.Trim(host, "[]"), "22")
+	return net.JoinHostPort(hostPart(address), "22")
 }
 
 // hostKey accepts the key a device shows the first time and stores it.

@@ -58,10 +58,7 @@ func (s *Server) unused(ctx context.Context) []portList {
 		if p.info == nil {
 			continue
 		}
-		label := d.Address
-		if p.info.Hostname != "" {
-			label = p.info.Hostname
-		}
+		label := labelOf(d, p.info)
 		if ports := unusedPorts(p.info); len(ports) > 0 {
 			out = append(out, portList{ID: d.ID, Label: label, Ports: ports})
 		}
@@ -133,7 +130,7 @@ func (s *Server) disablePorts(w http.ResponseWriter, r *http.Request) {
 			if len(ifs) == 0 {
 				return
 			}
-			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(writing(r), 30*time.Second)
 			defer cancel()
 			c := s.client(d)
 			body := map[string]any{"ietf-interfaces:interfaces": map[string]any{"interface": ifs}}
@@ -160,6 +157,6 @@ func (s *Server) disablePorts(w http.ResponseWriter, r *http.Request) {
 		}
 		return 0
 	})
-	s.ProbeAll(r.Context())
+	s.ProbeAll(writing(r))
 	reply(w, map[string]any{"results": results})
 }

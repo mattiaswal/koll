@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -27,6 +29,9 @@ type probe struct {
 type Server struct {
 	proj *project.Project
 	mux  *http.ServeMux
+	// upgrading is set while an upgrade is being received, before it
+	// is there as s.upgrade.
+	upgrading bool
 	// hosts is the host names requests may be made to, see GuardHost.
 	// Nil means any.
 	hosts []string
@@ -75,6 +80,36 @@ func New(proj *project.Project, ui fs.FS) *Server {
 	s.mux.HandleFunc("POST /api/vlan/apply", s.applyVLAN)
 	s.mux.Handle("/", http.FileServerFS(ui))
 	return s
+}
+
+// writing is the context for changing devices on behalf of a request.
+// It does not end when the request does. A page that is closed or
+// loaded again in the middle of a change must not leave the change on
+// some of the switches and not on the rest.
+func writing(r *http.Request) context.Context {
+	return context.WithoutCancel(r.Context())
+}
+
+// labelOf is what a device is called on the page: its hostname when it
+// has been read and has one, else its address.
+func labelOf(d project.Device, info *device.Info) string {
+	if info != nil && info.Hostname != "" {
+		return info.Hostname
+	}
+	return d.Address
+}
+
+// hostPart is the host in a device address, without scheme, port or
+// brackets.
+func hostPart(address string) string {
+	host := address
+	if u, err := url.Parse(address); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.Trim(host, "[]")
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -367,7 +402,7 @@ func (s *Server) applyVLAN(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "the plan has errors, nothing was applied")
 		return
 	}
-	reply(w, map[string]any{"plan": p, "results": vlan.Apply(r.Context(), p, s.dial, req.Save)})
+	reply(w, map[string]any{"plan": p, "results": vlan.Apply(writing(r), p, s.dial, req.Save)})
 }
 
 func reply(w http.ResponseWriter, v any) {

@@ -110,13 +110,24 @@ func (s *Server) getUpgrade(w http.ResponseWriter, r *http.Request) {
 // form, and starts the upgrade in the background. Progress is read with
 // GET.
 func (s *Server) startUpgrade(w http.ResponseWriter, r *http.Request) {
+	// The place is taken before the file is received, which can take
+	// minutes. Two pages that start an upgrade at the same time would
+	// else both find none running.
 	s.mu.Lock()
-	busy := s.upgrade != nil && !slices.Contains([]string{"done", "failed"}, s.upgrade.state())
+	busy := s.upgrading || (s.upgrade != nil && !slices.Contains([]string{"done", "failed"}, s.upgrade.state()))
+	if !busy {
+		s.upgrading = true
+	}
 	s.mu.Unlock()
 	if busy {
 		fail(w, http.StatusConflict, "an upgrade is already running")
 		return
 	}
+	defer func() {
+		s.mu.Lock()
+		s.upgrading = false
+		s.mu.Unlock()
+	}()
 
 	mr, err := r.MultipartReader()
 	if err != nil {
@@ -178,10 +189,7 @@ func (s *Server) startUpgrade(w http.ResponseWriter, r *http.Request) {
 		if softwareType(p.info) != u.Type {
 			continue
 		}
-		ud := &UpgradeDevice{ID: d.ID, Label: d.Address, State: "waiting", Canary: d.ID == canary}
-		if p.info.Hostname != "" {
-			ud.Label = p.info.Hostname
-		}
+		ud := &UpgradeDevice{ID: d.ID, Label: labelOf(d, p.info), State: "waiting", Canary: d.ID == canary}
 		ud.From = p.info.Software.Version
 		u.devs[d.ID] = d
 		// The canary is listed first, it is the one to watch.
@@ -719,14 +727,7 @@ func (s *Server) serve(u *Upgrade, d project.Device) (string, error) {
 // localAddr is the address of this machine that is used to reach a
 // device, which is then also where the device can reach this machine.
 func localAddr(address string) (string, error) {
-	host := address
-	if u, err := url.Parse(address); err == nil && u.Host != "" {
-		host = u.Host
-	}
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	conn, err := net.Dial("udp", net.JoinHostPort(strings.Trim(host, "[]"), "9"))
+	conn, err := net.Dial("udp", net.JoinHostPort(hostPart(address), "9"))
 	if err != nil {
 		return "", err
 	}

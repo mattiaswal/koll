@@ -101,10 +101,10 @@ func (s *Server) planNetwork(ctx context.Context, req networkRequest) (*networkP
 		case info == nil:
 			p.Error = "the device cannot be read: " + probes[id].err
 		case info.Driver != device.DriverInfix:
-			p.Label = info.Hostname
+			p.Label = labelOf(d, info)
 			p.Error = fmt.Sprintf("no support for the %s driver yet", info.Driver)
 		default:
-			p.Label = info.Hostname
+			p.Label = labelOf(d, info)
 			if err := vlan.PlanL3(ctx, s.client(d), p, req.VID, network, next); err != nil {
 				p.Error = err.Error()
 			}
@@ -172,7 +172,7 @@ func (s *Server) applyNetwork(w http.ResponseWriter, r *http.Request) {
 		}
 		if dp.Pending() {
 			d, _ := s.proj.Device(dp.Node)
-			ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+			ctx, cancel := context.WithTimeout(writing(r), 40*time.Second)
 			c := s.client(d)
 			err := dp.Write(ctx, c)
 			if err == nil {
@@ -195,6 +195,6 @@ func (s *Server) applyNetwork(w http.ResponseWriter, r *http.Request) {
 		}
 		results = append(results, res)
 	}
-	s.ProbeAll(r.Context())
+	s.ProbeAll(writing(r))
 	reply(w, map[string]any{"plan": p, "results": results})
 }
