@@ -120,6 +120,9 @@ interface VlanDraft {
   b?: api.End;
   vid: string;
   save: boolean;
+  // The user has said yes to a plan that cuts the tool off from a
+  // switch.
+  confirm?: boolean;
   // Only the shortest path. Normally every link that traffic between
   // the ends could take gets the VLAN.
   shortest: boolean;
@@ -602,12 +605,14 @@ async function vlanCall(fn: (r: api.VlanRequest) => Promise<void>) {
 const preview = () =>
   vlanCall(async (req) => {
     vlan!.plan = vlan!.results = undefined;
+    // A yes was to the plan that was shown, not to the next one.
+    vlan!.confirm = false;
     vlan!.plan = await api.planVlan(req);
   });
 
 const apply = () =>
   vlanCall(async (req) => {
-    const r = await api.applyVlan(req, vlan!.save);
+    const r = await api.applyVlan(req, vlan!.save, !!vlan!.confirm);
     vlan!.plan = r.plan;
     vlan!.results = r.results;
     // The port table shows bridge membership, so read the switches again.
@@ -710,8 +715,21 @@ function renderVlan() {
         const n = v.plan.devices.length;
         const row = el("div", undefined, "row");
         const applyBtn = el("button", `Apply to ${n} ${n === 1 ? "switch" : "switches"}`);
-        applyBtn.disabled = !!v.busy;
+        const ready = () => !v.busy && (!v.plan?.dangerous || !!v.confirm);
+        applyBtn.disabled = !ready();
         applyBtn.onclick = apply;
+        if (v.plan.dangerous) {
+          const sure = el("label");
+          const tick = el("input");
+          tick.type = "checkbox";
+          tick.checked = !!v.confirm;
+          tick.onchange = () => {
+            v.confirm = tick.checked;
+            applyBtn.disabled = !ready();
+          };
+          sure.append(tick, " I understand that this cuts the tool off from a switch");
+          box.append(sure);
+        }
         const label = el("label");
         const save = el("input");
         save.type = "checkbox";

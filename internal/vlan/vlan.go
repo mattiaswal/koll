@@ -49,6 +49,14 @@ type DevicePlan struct {
 	Changes  []string `json:"changes"`
 	Warnings []string `json:"warnings,omitempty"`
 	Error    string   `json:"error,omitempty"`
+	// FilterOn is set when the change turns VLAN filtering on, on a
+	// bridge that is in use without it. What then goes through the
+	// bridge untagged stops, an address on the bridge itself included.
+	FilterOn bool `json:"filterOn,omitempty"`
+	// Dangerous is set when that bridge has the address the tool
+	// reaches the switch on, so the change cuts the tool off from it.
+	// Such a plan is only applied when that is confirmed.
+	Dangerous bool `json:"dangerous,omitempty"`
 
 	path  string
 	patch json.RawMessage
@@ -62,6 +70,8 @@ type Plan struct {
 	// that could not be included.
 	Warnings []string `json:"warnings,omitempty"`
 	OK       bool     `json:"ok"`
+	// Dangerous is set when the plan of any switch is.
+	Dangerous bool `json:"dangerous,omitempty"`
 }
 
 // Outcome is the result of applying the plan to one switch.

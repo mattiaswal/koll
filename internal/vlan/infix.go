@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -51,15 +52,6 @@ func (i *infixIf) hasIP() bool {
 
 func isBridge(typ string) bool {
 	return typ == "bridge" || strings.HasSuffix(typ, ":bridge")
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // planInfix reads the interface config of an Infix switch and fills in
@@ -129,7 +121,7 @@ func planInfix(ctx context.Context, c *restconf.Client, dp *DevicePlan, vid int)
 	var patch []any
 	add := infixVLAN{VID: vid}
 	for _, p := range ports {
-		access := contains(dp.Untagged, p)
+		access := slices.Contains(dp.Untagged, p)
 		port := map[string]any{}
 
 		if ifs[p].bridge() == "" {
@@ -141,28 +133,28 @@ func planInfix(ctx context.Context, c *restconf.Client, dp *DevicePlan, vid int)
 		}
 
 		if access {
-			if contains(cur.Tagged, p) {
+			if slices.Contains(cur.Tagged, p) {
 				return fmt.Errorf("%s is tagged in VLAN %d already and cannot also be untagged", p, vid)
 			}
 			for _, v := range existing {
-				if v.VID != vid && contains(v.Untagged, p) {
+				if v.VID != vid && slices.Contains(v.Untagged, p) {
 					return fmt.Errorf("%s is an access port in VLAN %d already", p, v.VID)
 				}
 			}
-			if !contains(cur.Untagged, p) {
+			if !slices.Contains(cur.Untagged, p) {
 				add.Untagged = append(add.Untagged, p)
 			}
 			if ifs[p] == nil || ifs[p].Port == nil || ifs[p].Port.PVID != vid {
 				port["pvid"] = vid
 			}
-			if !contains(cur.Untagged, p) || port["pvid"] != nil {
+			if !slices.Contains(cur.Untagged, p) || port["pvid"] != nil {
 				dp.Changes = append(dp.Changes, fmt.Sprintf("%s: access port in VLAN %d", p, vid))
 			}
 		} else {
-			if contains(cur.Untagged, p) {
+			if slices.Contains(cur.Untagged, p) {
 				return fmt.Errorf("%s is untagged in VLAN %d already and cannot also be tagged", p, vid)
 			}
-			if !contains(cur.Tagged, p) {
+			if !slices.Contains(cur.Tagged, p) {
 				add.Tagged = append(add.Tagged, p)
 				dp.Changes = append(dp.Changes, fmt.Sprintf("%s: carries VLAN %d tagged", p, vid))
 			}
@@ -210,18 +202,26 @@ func planInfix(ctx context.Context, c *restconf.Client, dp *DevicePlan, vid int)
 	}
 
 	if !filtering && !create && len(patch) > 0 {
-		var others []string
+		// Untagged traffic stops on the ports that are not in the plan,
+		// which get no VLAN, and on the ports the plan makes tagged.
+		// The bridge is in no VLAN either, so an address on it stops
+		// answering. All of that is said, whether or not there are
+		// other ports, since the uplink is often one the plan tags.
+		stops := slices.Clone(dp.Tagged)
 		for _, i := range cfg.Interfaces.Interface {
-			if i.bridge() == br && !contains(ports, i.Name) {
-				others = append(others, i.Name)
+			if i.bridge() == br && !slices.Contains(ports, i.Name) {
+				stops = append(stops, i.Name)
 			}
 		}
-		if len(others) > 0 {
-			sort.Strings(others)
-			dp.Warnings = append(dp.Warnings, fmt.Sprintf(
-				"%s does not filter on VLAN today. This change turns it on, and its ports without a VLAN stop forwarding: %s. If you reach the switch through one of them you lose contact.",
-				br, strings.Join(others, ", ")))
+		sort.Strings(stops)
+		on := ""
+		if len(stops) > 0 {
+			on = " on " + strings.Join(stops, ", ")
 		}
+		dp.FilterOn = true
+		dp.Warnings = append(dp.Warnings, fmt.Sprintf(
+			"%s does not filter on VLAN today. This change turns it on. Untagged traffic then stops%s, and %s itself is in no VLAN, so an address on it stops answering. If you reach the switch that way you lose contact.",
+			br, on, br))
 	}
 
 	if len(patch) == 0 {

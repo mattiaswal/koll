@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mattiaswal/koll/internal/project"
+	"github.com/mattiaswal/koll/internal/restconf"
 	"github.com/mattiaswal/koll/internal/server"
 	"github.com/mattiaswal/koll/internal/sim"
 	"github.com/mattiaswal/koll/internal/vlan"
@@ -568,5 +569,66 @@ func TestVLANAppliedThoughPageIsClosed(t *testing.T) {
 		if tagged, untagged := vlanOf(dev(n, name), 10); len(tagged)+len(untagged) == 0 {
 			t.Errorf("%s did not get the VLAN", name)
 		}
+	}
+}
+
+// A switch that is reached on an address on a bridge without VLAN
+// filtering is cut off when a plan turns filtering on. The plan says
+// so, and is not applied until that is confirmed.
+func TestVLANThatCutsTheToolOff(t *testing.T) {
+	s, n, ids := demo(t)
+	req := request(ids, "access1", "e5", "access2", "e6", 10)
+
+	var plan vlan.Plan
+	post(t, s, "/api/vlan/plan", req, &plan, 200)
+	if plan.Dangerous {
+		t.Fatalf("dangerous with no bridge there yet: %+v", plan)
+	}
+	var uplink string
+	for _, d := range plan.Devices {
+		if d.Label == "access1" {
+			uplink = d.Tagged[0]
+		}
+	}
+
+	// access1 gets a plain bridge over its uplink and the access port,
+	// with the address the tool reaches it on.
+	a1 := dev(n, "access1")
+	c := restconf.New(a1.Address(), sim.User, sim.Pass, false)
+	err := c.Patch(t.Context(), "/data/ietf-interfaces:interfaces", map[string]any{
+		"ietf-interfaces:interfaces": map[string]any{"interface": []any{
+			map[string]any{"name": "br0", "type": "infix-if-type:bridge",
+				"ietf-ip:ipv4": map[string]any{"address": []any{map[string]any{"ip": "127.0.0.1", "prefix-length": 8}}}},
+			map[string]any{"name": uplink, "infix-interfaces:bridge-port": map[string]any{"bridge": "br0"}},
+			map[string]any{"name": "e5", "infix-interfaces:bridge-port": map[string]any{"bridge": "br0"}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(t, s, "/api/refresh", nil, nil, 200)
+
+	plan = vlan.Plan{}
+	post(t, s, "/api/vlan/plan", req, &plan, 200)
+	if !plan.Dangerous {
+		t.Fatalf("the plan is not marked: %+v", plan.Devices[0])
+	}
+	for _, d := range plan.Devices {
+		if want := d.Label == "access1"; d.Dangerous != want || d.FilterOn != want {
+			t.Errorf("%s: dangerous %v, filter on %v, warnings %q", d.Label, d.Dangerous, d.FilterOn, d.Warnings)
+		}
+		if d.Label == "access1" && !strings.Contains(strings.Join(d.Warnings, " "), "Untagged traffic then stops on "+uplink) {
+			t.Errorf("the uplink is not in the warning: %q", d.Warnings)
+		}
+	}
+
+	post(t, s, "/api/vlan/apply", req, nil, 409)
+	if tagged, untagged := vlanOf(dev(n, "dist1"), 10); len(tagged)+len(untagged) != 0 {
+		t.Fatal("an unconfirmed plan was written")
+	}
+	req["confirm"] = true
+	post(t, s, "/api/vlan/apply", req, nil, 200)
+	if tagged, _ := vlanOf(a1, 10); len(tagged) == 0 {
+		t.Fatal("the confirmed plan was not written")
 	}
 }

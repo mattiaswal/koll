@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"slices"
 
 	"github.com/mattiaswal/koll/internal/restconf"
 )
@@ -107,7 +108,7 @@ func PlanL3(ctx context.Context, c *restconf.Client, p *L3Plan, vid int, network
 	if p.Bridge == "" {
 		return fmt.Errorf("VLAN %d is not set up on this switch. Create the VLAN first, so there is something for the address to talk to", vid)
 	}
-	if contains(member.Untagged, p.Bridge) {
+	if slices.Contains(member.Untagged, p.Bridge) {
 		return fmt.Errorf("%s is an untagged member of VLAN %d, so the address belongs on %s itself", p.Bridge, vid, p.Bridge)
 	}
 
@@ -137,7 +138,7 @@ func PlanL3(ctx context.Context, c *restconf.Client, p *L3Plan, vid int, network
 	}
 
 	var patch []any
-	if !contains(member.Tagged, p.Bridge) {
+	if !slices.Contains(member.Tagged, p.Bridge) {
 		patch = append(patch, map[string]any{
 			"name": p.Bridge,
 			"infix-interfaces:bridge": map[string]any{

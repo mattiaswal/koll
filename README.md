@@ -270,9 +270,11 @@ path only" to leave the redundant links out.
 Things to know:
 
 - If a switch has a bridge that does not filter on VLAN, adding a VLAN
-  turns filtering on, and its other ports stop forwarding. The preview
-  warns about it. If you reach the switch through one of those ports,
-  you lose contact.
+  turns filtering on. Untagged traffic then stops on its other ports
+  and on the ports that become tagged, and an address on the bridge
+  itself stops answering. The preview warns about it. When that address
+  is the one Koll reaches the switch on, the change cuts it
+  off, and Apply needs a tick in a box first.
 - Only links on the map count. A way between the ends that goes
   through a switch that is not managed is not seen. A redundant link
   where one port is not known is left out, with a warning.

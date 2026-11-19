@@ -278,6 +278,9 @@ export interface VlanPlan {
   devices: DevicePlan[];
   ok: boolean;
   warnings?: string[];
+  // Set when applying cuts the tool off from a switch. It then has to
+  // be confirmed.
+  dangerous?: boolean;
 }
 
 export interface Outcome {
@@ -297,5 +300,5 @@ export interface VlanRoute {
 
 export const routeVlan = (a: End, b: End, shortest: boolean) => call<VlanRoute>("POST", "/api/vlan/route", { a, b, shortest });
 export const planVlan = (r: VlanRequest) => call<VlanPlan>("POST", "/api/vlan/plan", r);
-export const applyVlan = (r: VlanRequest, save: boolean) =>
-  call<{ plan: VlanPlan; results: Outcome[] }>("POST", "/api/vlan/apply", { ...r, save });
+export const applyVlan = (r: VlanRequest, save: boolean, confirm: boolean) =>
+  call<{ plan: VlanPlan; results: Outcome[] }>("POST", "/api/vlan/apply", { ...r, save, confirm });

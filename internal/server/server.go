@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -379,7 +380,40 @@ func (s *Server) planVLAN(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.markDanger(p)
 	reply(w, p)
+}
+
+// markDanger finds the switches a VLAN plan would cut the tool off
+// from: those where it turns VLAN filtering on, on the bridge that has
+// the address the tool reaches the switch on.
+func (s *Server) markDanger(p *vlan.Plan) {
+	for _, dp := range p.Devices {
+		d, ok := s.proj.Device(dp.Node)
+		own, isIP := hostOf(d.Address)
+		if !dp.FilterOn || !ok || !isIP {
+			continue
+		}
+		s.mu.Lock()
+		info := s.probes[d.ID].info
+		s.mu.Unlock()
+		if info == nil {
+			continue
+		}
+		for _, i := range info.Interfaces {
+			if i.Name != dp.Bridge {
+				continue
+			}
+			for _, a := range i.Addresses {
+				if pfx, err := netip.ParsePrefix(a); err == nil && pfx.Addr().Unmap() == own {
+					dp.Dangerous, p.Dangerous = true, true
+					dp.Warnings = append(dp.Warnings, fmt.Sprintf(
+						"The tool reaches %s on %s, which is on %s. This change cuts the tool off from it, and from what is only reached through it.",
+						dp.Label, own, dp.Bridge))
+				}
+			}
+		}
+	}
 }
 
 // applyVLAN plans again from what the switches have now, so a preview
@@ -388,6 +422,9 @@ func (s *Server) applyVLAN(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		vlan.Request
 		Save bool `json:"save"`
+		// Confirm has to be set to apply a plan that is marked as
+		// dangerous.
+		Confirm bool `json:"confirm"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
@@ -396,6 +433,10 @@ func (s *Server) applyVLAN(w http.ResponseWriter, r *http.Request) {
 	p, err := vlan.Make(r.Context(), s.topology().Graph, req.Request, s.dial)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if s.markDanger(p); p.Dangerous && !req.Confirm {
+		fail(w, http.StatusConflict, "this change can cut the tool off from a switch and has to be confirmed")
 		return
 	}
 	if !p.OK {
