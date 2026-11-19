@@ -27,7 +27,6 @@ func main() {
 	fake := flag.Bool("sim", false, "run against built-in fake devices, without a project file")
 	image := flag.String("qemu", "", "run against Infix virtual machines booted from this `image`, a disk image file or the images directory of a build, without a project file")
 	watch := flag.Bool("watch", true, "hold a notification stream open to each device and show changes as they happen")
-	alarmPoll := flag.Duration("alarm-poll", 10*time.Second, "how often to look for changed alarms while a page is open, 0 for never")
 	bridge := flag.String("qemu-bridge", "virbr0", "host bridge for the management ports of the virtual machines")
 	flag.Parse()
 
@@ -147,9 +146,6 @@ func main() {
 		s.ProbeAll(ctx)
 	}()
 
-	if *alarmPoll > 0 {
-		go s.PollAlarms(context.Background(), *alarmPoll)
-	}
 	if *watch {
 		go s.Watch(context.Background())
 	}

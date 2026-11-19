@@ -9,7 +9,7 @@ import * as api from "./api";
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-let topo: api.Topology = { nodes: [], links: [], nets: [], layout: {} };
+let topo: api.Topology = { nodes: [], links: [], nets: [], layout: {}, followed: [] };
 let selectedNet: string | null = null;
 
 // Alarms come worst first from the server.
@@ -1578,6 +1578,8 @@ function drawPanel() {
       ["Serial", i?.serial],
       ["MAC", i?.chassisMac],
       ["Driver", i && `${i.driver} (${i.modules} YANG modules)`],
+      // A device that is not followed is as it was when last read.
+      ["Changes", i && (topo.followed?.includes(node.id) ? "shown as they happen" : "not followed, the device does not answer on its notification streams. Refresh reads it again.")],
       ["Software", i?.software && [i.software.version, i.software.compatible, i.software.booted && `running from ${i.software.booted}`].filter(Boolean).join(", ")],
     ]),
   );

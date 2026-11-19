@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,16 +45,47 @@ func watched(t *testing.T) (*server.Server, *sim.Network, map[string]string) {
 	return s, n, ids
 }
 
-// config is whether a switch has unsaved changes, as the topology says.
-func config(t *testing.T, s *server.Server, label string) string {
+// shown is what the topology says about one switch.
+type shown struct {
+	Config   string
+	Alarm    string // the worst one
+	Followed bool
+}
+
+func show(t *testing.T, s *server.Server, label string) shown {
 	t.Helper()
-	var topo configStates
+	var topo struct {
+		Nodes []struct {
+			ID, Label string
+			Info      struct {
+				Config string
+				Alarms []struct{ Text string }
+			}
+		}
+		Followed []string
+	}
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, httptest.NewRequest("GET", "/api/topology", nil))
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &topo) != nil {
 		t.Fatalf("GET /api/topology: %d %s", rec.Code, rec.Body)
 	}
-	return states(topo)[label]
+	for _, n := range topo.Nodes {
+		if n.Label != label {
+			continue
+		}
+		out := shown{Config: n.Info.Config, Followed: slices.Contains(topo.Followed, n.ID)}
+		if len(n.Info.Alarms) > 0 {
+			out.Alarm = n.Info.Alarms[0].Text
+		}
+		return out
+	}
+	t.Fatalf("%s is not on the map", label)
+	return shown{}
+}
+
+func config(t *testing.T, s *server.Server, label string) string {
+	t.Helper()
+	return show(t, s, label).Config
 }
 
 // A change made on a device behind the tool's back shows in the tool
@@ -83,12 +115,9 @@ func TestWatchShowsAChange(t *testing.T) {
 // New alarms show without the alarm poll, and without reading the
 // whole device.
 func TestWatchShowsAlarms(t *testing.T) {
-	s, n, ids := watched(t)
+	s, n, _ := watched(t)
 	dev(n, "core1").SetAlarms(map[string]string{"critical": "Power supply 2 failed"})
-	until(t, "the alarm to show", func() bool {
-		a := getAlarms(t, s).Alarms[ids["core1"]]
-		return len(a) > 0 && a[0].Text == "Power supply 2 failed"
-	})
+	until(t, "the alarm to show", func() bool { return show(t, s, "core1").Alarm == "Power supply 2 failed" })
 }
 
 // A device that restarts takes its streams with it. They are opened
@@ -105,14 +134,11 @@ func TestWatchSurvivesARestart(t *testing.T) {
 
 	// And they work: a change after the restart shows.
 	core1.SetAlarms(map[string]string{"critical": "Fan failed"})
-	until(t, "an alarm after the restart", func() bool {
-		a := getAlarms(t, s).Alarms[ids["core1"]]
-		return len(a) > 0 && a[0].Text == "Fan failed"
-	})
+	until(t, "an alarm after the restart", func() bool { return show(t, s, "core1").Alarm == "Fan failed" })
 }
 
-// A device without streams is left to the alarm poll, and is asked
-// again later, since it gets them with new software.
+// A device that does not serve streams is not followed, and the page
+// is told so. It is tried again, and followed once it does.
 func TestWatchWithoutStreams(t *testing.T) {
 	s, n, ids := demo(t)
 	old := dev(n, "core1")
@@ -124,17 +150,12 @@ func TestWatchWithoutStreams(t *testing.T) {
 	if s.Streaming(ids["core1"]) {
 		t.Fatal("core1 has no streams and is said to have one open")
 	}
-
-	// The alarm poll still covers it, and leaves the others alone.
-	getAlarms(t, s)
-	old.Alarms = map[string]string{"critical": "Power supply 2 failed"}
-	s.PollAlarmsOnce(t.Context())
-	if a := getAlarms(t, s).Alarms[ids["core1"]]; len(a) == 0 || a[0].Text != "Power supply 2 failed" {
-		t.Fatalf("the alarm poll did not read core1: %+v", a)
+	if show(t, s, "core1").Followed || !show(t, s, "core2").Followed {
+		t.Fatal("the topology does not say which devices are followed")
 	}
 
 	old.ServeStreams(true)
-	until(t, "core1 to be asked again", func() bool { return s.Streaming(ids["core1"]) })
+	until(t, "core1 to be tried again", func() bool { return show(t, s, "core1").Followed })
 }
 
 // A device that is removed is let go of.

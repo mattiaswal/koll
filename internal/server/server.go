@@ -52,8 +52,7 @@ type Server struct {
 	probes  map[string]probe
 	upgrade *Upgrade // the latest upgrade, running or finished
 
-	alarms alarmPoll
-	feed   feed
+	feed feed
 }
 
 // New returns the API handler. ui is the built web frontend.
@@ -65,8 +64,6 @@ func New(proj *project.Project, ui fs.FS) *Server {
 	s.mux.HandleFunc("DELETE /api/devices/{id}", s.removeDevice)
 	s.mux.HandleFunc("PUT /api/layout", s.putLayout)
 	s.mux.HandleFunc("GET /api/console/{id}", s.console)
-	s.alarms.stamps, s.alarms.clients = map[string]string{}, map[string]*restconf.Client{}
-	s.mux.HandleFunc("GET /api/alarms", s.getAlarms)
 	s.mux.HandleFunc("GET /api/events", s.events)
 	s.mux.HandleFunc("GET /api/backup", s.backup)
 	s.mux.HandleFunc("POST /api/save", s.saveConfig)
@@ -246,6 +243,10 @@ func (s *Server) Spread(ctx context.Context, from project.Device) {
 type topologyReply struct {
 	*topology.Graph
 	Layout map[string]project.Pos `json:"layout"`
+	// Followed is the devices that have a notification stream open,
+	// and so show changes as they happen. The others are as they were
+	// when they were last read.
+	Followed []string `json:"followed"`
 }
 
 func (s *Server) topology() topologyReply {
@@ -256,7 +257,14 @@ func (s *Server) topology() topologyReply {
 		devs = append(devs, topology.Device{ID: d.ID, Address: d.Address, Info: p.info, Error: p.err})
 	}
 	s.mu.Unlock()
-	return topologyReply{topology.Build(devs), s.proj.Layout()}
+	followed := []string{}
+	s.feed.mu.Lock()
+	for id := range s.feed.live {
+		followed = append(followed, id)
+	}
+	s.feed.mu.Unlock()
+	slices.Sort(followed)
+	return topologyReply{topology.Build(devs), s.proj.Layout(), followed}
 }
 
 func (s *Server) getTopology(w http.ResponseWriter, r *http.Request) {
@@ -330,10 +338,6 @@ func (s *Server) removeDevice(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	delete(s.probes, id)
 	s.mu.Unlock()
-	s.alarms.mu.Lock()
-	delete(s.alarms.clients, id)
-	delete(s.alarms.stamps, id)
-	s.alarms.mu.Unlock()
 	reply(w, s.topology())
 }
 

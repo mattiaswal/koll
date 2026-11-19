@@ -23,9 +23,8 @@ import (
 // in about the time it takes to read the device, and a network where
 // nothing happens is left alone.
 //
-// A device without such streams, which is Infix before they were
-// served, is covered by the alarm poll as before, and the rest of it is
-// read when the user asks.
+// A device that does not serve such streams is not followed. It is
+// read when the user asks, and the page says that it is not current.
 
 var (
 	// watchIdle is how long a stream may say nothing before it is
@@ -40,9 +39,6 @@ var (
 	// watchRetryMax the longest it takes when it keeps breaking.
 	watchRetry    = 3 * time.Second
 	watchRetryMax = time.Minute
-	// watchNoStreams is how soon a device without streams is asked
-	// again. It gets them with new software.
-	watchNoStreams = 5 * time.Minute
 )
 
 // What the state subscription covers: all that the map shows of a
@@ -117,11 +113,6 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "data: {\"seq\":%d}\n\n", seq)
 		out.Flush()
 		for waiting := true; waiting; {
-			// A page that listens is a page that is open, which is
-			// what the alarm poll goes by.
-			s.alarms.mu.Lock()
-			s.alarms.asked = time.Now()
-			s.alarms.mu.Unlock()
 			select {
 			case <-r.Context().Done():
 				return
@@ -176,33 +167,33 @@ func (s *Server) Watch(ctx context.Context) {
 	}
 }
 
-var errNoStreams = errors.New("the device has no notification streams")
-
 // watchDevice follows one device for as long as ctx lasts, opening its
 // streams again when they break.
 func (s *Server) watchDevice(ctx context.Context, d project.Device) {
 	wait := watchRetry
 	again := false
 	for ctx.Err() == nil {
-		opened, err := s.follow(ctx, d, again)
+		opened, _ := s.follow(ctx, d, again)
+		was := s.streaming(d.ID)
 		s.setStreaming(d.ID, false)
 		if ctx.Err() != nil {
 			return
 		}
 		pause := wait
-		switch {
-		case errors.Is(err, errNoStreams):
-			pause = watchNoStreams
-		case opened:
+		if opened {
 			// It worked and then broke. The device has most likely
 			// gone away or restarted, and the page should show which.
 			wait = watchRetry
 			pause = wait
 			s.probe(ctx, d)
-			s.changed()
 			again = true
-		default:
+		} else {
+			// It cannot be reached, or does not serve streams. It is
+			// tried again, less and less often.
 			wait = min(2*wait, watchRetryMax)
+		}
+		if opened || was {
+			s.changed()
 		}
 		select {
 		case <-ctx.Done():
@@ -229,11 +220,6 @@ func (s *Server) follow(ctx context.Context, d project.Device, catchUp bool) (op
 	state, err2 := c.Subscribe(sctx, restconf.OnChange("operational", watchFilter))
 	cancel()
 	if err1 != nil || err2 != nil {
-		// A device that answers, but not with a stream, has none.
-		var refused *restconf.Error
-		if errors.As(errors.Join(err1, err2), &refused) {
-			return false, errNoStreams
-		}
 		return false, errors.Join(err1, err2)
 	}
 
@@ -250,6 +236,7 @@ func (s *Server) follow(ctx context.Context, d project.Device, catchUp bool) (op
 			if first {
 				first = false
 				s.setStreaming(d.ID, true)
+				s.changed() // the page shows which devices are followed
 				return
 			}
 			if what := changeIn(ev); what != nothing {

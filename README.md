@@ -117,7 +117,6 @@ several, and start Koll with the one you want.
 | `-host` | | Host names the UI may be opened under, with commas between. |
 | `-project` | `network.json` | The project file. |
 | `-watch` | `true` | Follow each device and show changes as they happen. |
-| `-alarm-poll` | `10s` | How often to look for changed alarms on a device that cannot be followed. `0` turns it off. |
 | `-qemu` | | Run against Infix in QEMU, see below. |
 | `-qemu-bridge` | `virbr0` | Host bridge for the virtual machines. |
 | `-sim` | | Run against built-in fake devices, see below. |
@@ -257,13 +256,10 @@ While you type in a field, have a menu open or drag a device, the page
 waits with what is new until you are done.
 
 This needs a device that serves the streams and tells about changes to
-its state. Infix does with the changes planned for v26.11, and an older
-Infix does neither.
-For such a device the alarms follow along within about fifteen seconds
-while a page is open, and everything else is read when Koll
-starts, when you press Refresh, and after a change made with
-Koll. It is asked again every five minutes, so it is followed
-once it has been upgraded.
+its state, which Infix does with the changes planned for v26.11. A
+device that does not is not followed. It is as it was when it was last
+read, its panel says so, and Refresh reads it again. Koll keeps
+trying to open its streams, so it is followed once it serves them.
 
 A device that stops answering shows as unreachable when its stream
 breaks. That can take a couple of minutes for a device that just goes
@@ -381,11 +377,8 @@ Infix raises an alarm for every port that is switched on and has no
 link. A switch with unused ports therefore always has alarms, until
 those ports are switched off, which is what Disable unused ports is for.
 
-A device that can be followed says when its alarms change, see
+A device says when its alarms change, and they then show at once, see
 [What is current and what is not](#what-is-current-and-what-is-not).
-One that cannot is asked every ten seconds, while a page is open, when
-its alarm list last changed and how many alarms it has. That is one
-small request. The alarms are read again only where the answer is new.
 
 Koll does not acknowledge, close or shelve alarms.
 

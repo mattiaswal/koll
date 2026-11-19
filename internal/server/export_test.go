@@ -1,12 +1,6 @@
 package server
 
-import (
-	"context"
-	"time"
-)
-
-// PollAlarmsOnce is one round of the alarm poll.
-func (s *Server) PollAlarmsOnce(ctx context.Context) { s.pollAlarmsOnce(ctx) }
+import "time"
 
 // Streaming says whether a device has a notification stream open.
 func (s *Server) Streaming(id string) bool { return s.streaming(id) }
@@ -21,8 +15,7 @@ func (s *Server) Seq() int {
 // whole test run and not per test: watchers of a test that has ended
 // can still be on their way out when the next one starts.
 func init() {
-	watchSettle, watchRetry, watchRetryMax, watchNoStreams =
-		20*time.Millisecond, 50*time.Millisecond, 200*time.Millisecond, 300*time.Millisecond
+	watchSettle, watchRetry, watchRetryMax = 20*time.Millisecond, 50*time.Millisecond, 200*time.Millisecond
 }
 
 // FastUpgrades shortens the waits of an upgrade for the fake devices,

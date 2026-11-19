@@ -121,6 +121,8 @@ export interface Topology {
   links: Link[];
   nets: Net[];
   layout: Record<string, Pos>;
+  // The devices that tell about changes as they happen.
+  followed: string[];
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -213,9 +215,6 @@ export const unusedPorts = () => call<{ devices: PortList[] }>("POST", "/api/por
 export const disablePorts = (ports: Record<string, string[]>, save: boolean) =>
   call<{ results: PortResult[] }>("POST", "/api/ports/disable", { ports, save });
 
-// getAlarms is cheap and meant to be asked often. seq changes when the
-// alarms of any device have.
-export const getAlarms = () => call<{ seq: number; alarms: Record<string, Alarm[]> }>("GET", "/api/alarms");
 
 export const getUpgrade = () => call<Upgrade>("GET", "/api/upgrade");
 
