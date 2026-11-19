@@ -21,6 +21,7 @@ type software struct {
 	message   string
 	lastError string
 	downUntil time.Time
+	reads     int // how many times the state has been asked for
 }
 
 func newSoftware() *software {
@@ -73,6 +74,10 @@ func (d *Device) BootTime() time.Time {
 
 func (d *Device) softwareState() obj {
 	sw := d.sw
+	boot := sw.bootTime
+	if sw.reads++; d.WobblyBootTime && sw.reads%2 == 1 {
+		boot = boot.Add(time.Second)
+	}
 	installer := obj{"operation": sw.operation, "progress": obj{"percentage": sw.percent, "message": sw.message}}
 	if sw.lastError != "" {
 		installer["last-error"] = sw.lastError
@@ -89,7 +94,7 @@ func (d *Device) softwareState() obj {
 		})
 	}
 	return obj{
-		"clock": obj{"boot-datetime": sw.bootTime.Format(time.RFC3339Nano)},
+		"clock": obj{"boot-datetime": boot.Format(time.RFC3339Nano)},
 		"infix-system:software": obj{
 			"compatible": d.compatible(),
 			"booted":     sw.booted,
@@ -132,19 +137,38 @@ func (d *Device) install(url string) {
 	set(func(sw *software) { sw.percent, sw.message = 60, "Copying image to rootfs" })
 	time.Sleep(30 * time.Millisecond)
 
+	time.Sleep(d.SlowInstall)
+
 	if d.FailInstall != "" {
 		stop(d.FailInstall)
 		return
 	}
+	var order []string
 	set(func(sw *software) {
 		spare := "secondary"
 		if sw.booted == "secondary" {
 			spare = "primary"
 		}
 		sw.versions[spare] = version
-		sw.bootOrder = []string{spare, sw.booted, "net"}
+		order = []string{spare, sw.booted, "net"}
 		sw.operation, sw.percent, sw.message = "idle", 100, "Installing done."
 	})
+	time.Sleep(d.LateBootOrder)
+	set(func(sw *software) { sw.bootOrder = order })
+}
+
+// SpareFirst puts the slot the device does not run from first in the
+// boot order, as it is after an installation that the device never
+// restarted into.
+func (d *Device) SpareFirst() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	sw := d.sw
+	spare := "secondary"
+	if sw.booted == "secondary" {
+		spare = "primary"
+	}
+	sw.bootOrder = []string{spare, sw.booted, "net"}
 }
 
 // restart takes the device away for a moment and brings it back from
@@ -153,7 +177,10 @@ func (d *Device) install(url string) {
 func (d *Device) restart() {
 	sw := d.sw
 	sw.downUntil = time.Now().Add(120 * time.Millisecond)
-	sw.bootTime = sw.downUntil
+	// A real device takes half a minute or more to start. The fake one
+	// is back in a moment, to keep the tests short, but its boot time
+	// says what a real one would.
+	sw.bootTime = sw.downUntil.Add(30 * time.Second)
 	if !d.FailBoot {
 		sw.booted = sw.bootOrder[0]
 	}

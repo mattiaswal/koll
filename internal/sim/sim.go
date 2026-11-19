@@ -51,6 +51,15 @@ type Device struct {
 	// DropRestarts is how many restart requests the device does not
 	// act on, as when the request never reaches it.
 	DropRestarts int
+	// WobblyBootTime makes the boot time differ by a second from one
+	// read to the next, as on a device that works it out from its
+	// clock every time it is asked.
+	WobblyBootTime bool
+	// SlowInstall is how much longer an installation takes.
+	SlowInstall time.Duration
+	// LateBootOrder is how long after the installer is done the boot
+	// order shows what it wrote.
+	LateBootOrder time.Duration
 	// Modules overrides the YANG module list.
 	Modules []string
 	// Advertise is addresses the device sends over LLDP ahead of the

@@ -32,6 +32,8 @@ var (
 	upgradeInstallTime = 30 * time.Minute // download and write
 	upgradeBootTime    = 10 * time.Minute // restart until it answers again
 	upgradeResend      = 45 * time.Second // before a restart that did not happen is asked for again
+	upgradeSettle      = 30 * time.Second // from the installer being done until the boot order shows it
+	upgradeBootJitter  = 5 * time.Second  // how far the boot time of one run of a device can move
 	upgradeTimeout     = 45 * time.Second // one request to a device during an upgrade
 	upgradeReach       = 5 * time.Minute  // how long to keep trying a device that does not answer
 	upgradeRetryPause  = 10 * time.Second // between those tries
@@ -504,7 +506,8 @@ func (s *Server) installOn(ctx context.Context, u *Upgrade, ud *UpgradeDevice) b
 	// failure can be over between two polls, so a new error or a new
 	// boot order also counts as having run.
 	start := time.Now()
-	started := false
+	started, ran := false, false
+	var idle time.Time // when the installer was first seen to be done
 	for {
 		time.Sleep(upgradePoll)
 		sw, err := device.ReadSoftware(ctx, c)
@@ -520,6 +523,7 @@ func (s *Server) installOn(ctx context.Context, u *Upgrade, ud *UpgradeDevice) b
 		changed := !slices.Equal(sw.BootOrder, before.BootOrder) && len(sw.BootOrder) > 0
 		newError := in.LastError != "" && in.LastError != before.Installer.LastError
 		started = started || busy || changed || newError
+		ran = ran || busy
 		u.set(ud, func() {
 			if busy {
 				ud.Percent, ud.Message = in.Percent, in.Message
@@ -540,21 +544,34 @@ func (s *Server) installOn(ctx context.Context, u *Upgrade, ud *UpgradeDevice) b
 			}
 			continue
 		}
-		if in.LastError != "" && (newError || !changed) {
+		// The installer clears its last error when it starts, so an
+		// error that is there after it has run is from this run.
+		if in.LastError != "" {
 			return failed("%s", in.LastError)
 		}
-		if strings.Contains(strings.ToLower(in.Message), "failed") && !changed {
+		// The slot that was written is put first in the boot order.
+		// It is there already when an earlier installation wrote it and
+		// the device never restarted into it. The order then does not
+		// change, and that the installer ran and ended without an error
+		// is what there is to go on.
+		spareFirst := len(sw.BootOrder) > 0 && sw.Booted != "" && sw.BootOrder[0] != sw.Booted
+		if changed || (ran && spareFirst) {
+			u.set(ud, func() { ud.State, ud.Percent, ud.Message = "installed", 100, "installed, waiting to restart" })
+			return true
+		}
+		if strings.Contains(strings.ToLower(in.Message), "failed") {
 			return failed("%s", in.Message)
 		}
-		if !changed {
-			// The boot order follows a moment after the installer.
-			if time.Since(start) > upgradeStartLimit {
-				return failed("the installation ended but the boot order did not change")
-			}
-			continue
+		// The boot order follows a moment after the installer. The
+		// wait for it is counted from when the installer was done, not
+		// from when it began, or a long installation would have used
+		// it all up.
+		if idle.IsZero() {
+			idle = time.Now()
 		}
-		u.set(ud, func() { ud.State, ud.Percent, ud.Message = "installed", 100, "installed, waiting to restart" })
-		return true
+		if time.Since(idle) > upgradeSettle {
+			return failed("the installation ended but the boot order did not change")
+		}
 	}
 }
 
@@ -625,7 +642,18 @@ func (s *Server) awaitRestart(ctx context.Context, u *Upgrade, p *pendingRestart
 		}
 		// The boot time tells a restart apart from a device that just
 		// kept answering. Without one, having been away has to do.
-		if sw.BootTime == before.BootTime && (sw.BootTime != "" || !down) {
+		//
+		// A device works its boot time out from its clock, so it can
+		// move without a restart: by a second from rounding, or by any
+		// amount when the clock is set. A restart takes much longer
+		// than the time between two questions here, so a device that
+		// never was away has not restarted, whatever its boot time
+		// says. Its new boot time is then the one to compare with.
+		same := sameBoot(before.BootTime, sw.BootTime)
+		if !same && !down && sw.BootTime != "" {
+			before.BootTime, same = sw.BootTime, true
+		}
+		if same && (sw.BootTime != "" || !down) {
 			if sw.BootTime != "" && resent < 5 && (!p.answered || time.Since(p.sent) > upgradeResend) {
 				resent++
 				u.set(ud, func() { ud.Message = "restarting, asked again" })
@@ -645,6 +673,19 @@ func (s *Server) awaitRestart(ctx context.Context, u *Upgrade, p *pendingRestart
 		return
 	}
 	failed("it did not come back within %v after the restart", upgradeBootTime)
+}
+
+// sameBoot tells whether two boot times are of the same run of the
+// device. They are when they are within a few seconds of each other,
+// since the device rounds the value to whole seconds each time it is
+// asked.
+func sameBoot(a, b string) bool {
+	ta, errA := time.Parse(time.RFC3339, a)
+	tb, errB := time.Parse(time.RFC3339, b)
+	if errA != nil || errB != nil {
+		return a == b
+	}
+	return ta.Sub(tb).Abs() <= upgradeBootJitter
 }
 
 // serve makes the uploaded file available to a device and returns the
