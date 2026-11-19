@@ -7,7 +7,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -179,6 +181,36 @@ func sameOrigin(next http.Handler) http.Handler {
 		if o := r.Header.Get("Origin"); o != "" && r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if u, err := url.Parse(o); err != nil || u.Host != r.Host {
 				fail(w, http.StatusForbidden, "request from another origin")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// GuardHost makes the server refuse requests made to a host name it
+// does not know. The names given are known, as are localhost and every
+// IP address.
+//
+// The check of the origin compares it with the host the request was
+// made to, and a web site can make the two agree: it points its own
+// name at 127.0.0.1 once its page is loaded, and the browser then sends
+// its requests here under that name. An IP address cannot be pointed
+// elsewhere, so a request made to one is what it looks like.
+func (s *Server) GuardHost(names ...string) {
+	s.hosts = append([]string{"localhost"}, names...)
+}
+
+func (s *Server) knownHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.hosts != nil {
+			host := r.Host
+			if h, _, err := net.SplitHostPort(host); err == nil {
+				host = h
+			}
+			host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+			if _, err := netip.ParseAddr(host); err != nil && !slices.Contains(s.hosts, host) {
+				fail(w, http.StatusForbidden, "this server is not known as "+host+". Open it by IP address, or start it with -host "+host)
 				return
 			}
 		}

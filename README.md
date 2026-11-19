@@ -112,6 +112,7 @@ several, and start Koll with the one you want.
 | Flag | Default | |
 |---|---|---|
 | `-listen` | `127.0.0.1:8080` | Where the UI is served. |
+| `-host` | | Host names the UI may be opened under, with commas between. |
 | `-project` | `network.json` | The project file. |
 | `-alarm-poll` | `10s` | How often to look for changed alarms. `0` turns it off. |
 | `-qemu` | | Run against Infix in QEMU, see below. |
@@ -123,6 +124,11 @@ several, and start Koll with the one you want.
 There is no login. Anyone who can open the UI can configure the devices
 and get a shell on them, so keep it on localhost. Requests from other
 web sites are refused.
+
+The UI answers when it is opened by IP address or as `localhost`. Under
+any other name it refuses, unless the name is given with `-host`. This
+stops a web site from pointing its own name at your machine and reaching
+the UI through your browser that way.
 
 The project file holds the device passwords in clear text. It is written
 with mode 0600.

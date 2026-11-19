@@ -27,6 +27,9 @@ type probe struct {
 type Server struct {
 	proj *project.Project
 	mux  *http.ServeMux
+	// hosts is the host names requests may be made to, see GuardHost.
+	// Nil means any.
+	hosts []string
 
 	// SSHAddr gives the SSH address for a device address. The default
 	// is the same host on port 22.
@@ -75,7 +78,7 @@ func New(proj *project.Project, ui fs.FS) *Server {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	sameOrigin(s.mux).ServeHTTP(w, r)
+	s.knownHost(sameOrigin(s.mux)).ServeHTTP(w, r)
 }
 
 // ProbeAll reads every device in the project, in parallel.

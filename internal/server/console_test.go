@@ -89,3 +89,36 @@ func TestConsole(t *testing.T) {
 		t.Fatalf("cross-origin POST got %d, want 403", resp.StatusCode)
 	}
 }
+
+// A web site can point its own name at this server once its page is
+// loaded. Its requests then have an origin that matches the host they
+// are made to, so the host name has to be one the server knows.
+func TestUnknownHostRefused(t *testing.T) {
+	proj, _ := project.Open("")
+	s := server.New(proj, fstest.MapFS{})
+	s.GuardHost("nms.example.net")
+	for host, want := range map[string]int{
+		"127.0.0.1:8080":         200,
+		"[::1]:8080":             200,
+		"localhost:8080":         200,
+		"192.168.1.10":           200,
+		"nms.example.net:8080":   200,
+		"NMS.example.net.":       200,
+		"evil.example:8080":      403,
+		"127.0.0.1.evil.example": 403,
+	} {
+		for _, method := range []string{"GET", "POST"} {
+			req := httptest.NewRequest(method, "/api/topology", nil)
+			if method == "POST" {
+				req = httptest.NewRequest(method, "/api/refresh", nil)
+				req.Header.Set("Origin", "http://"+host)
+			}
+			req.Host = host
+			rec := httptest.NewRecorder()
+			s.ServeHTTP(rec, req)
+			if rec.Code != want {
+				t.Errorf("%s to host %s: %d, want %d", method, host, rec.Code, want)
+			}
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8080", "address to serve the UI on")
+	hosts := flag.String("host", "", "host `names` the UI may be opened under, with commas between. By IP address and as localhost it always may")
 	file := flag.String("project", "network.json", "project file")
 	fake := flag.Bool("sim", false, "run against built-in fake devices, without a project file")
 	image := flag.String("qemu", "", "run against Infix virtual machines booted from this `image`, a disk image file or the images directory of a build, without a project file")
@@ -90,6 +92,7 @@ func main() {
 	close(ready)
 
 	s := server.New(proj, web.FS())
+	s.GuardHost(strings.FieldsFunc(*hosts, func(r rune) bool { return r == ',' || r == ' ' })...)
 	if sshAddr != nil {
 		s.SSHAddr = sshAddr
 	}
