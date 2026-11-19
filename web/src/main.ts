@@ -34,29 +34,51 @@ function alarmLabel(n: api.Node) {
 // holds a stream open to the server, and reads the topology again when
 // the server says that it is no longer what the page has.
 //
-// Redrawing takes the cursor out of a field the user is typing in,
-// closes a menu that is open and lets go of a device that is being
-// dragged. So while any of that goes on, the news waits.
+// The map is drawn again at once, with one exception: redrawing lets go
+// of a device that is being dragged, so that waits until it is dropped.
+//
+// The side panel is another matter. Drawing it again takes the cursor
+// out of a field the user is typing in and closes a menu that is open.
+// So the panel alone waits while the user types, and is drawn when they
+// are done. Only typing counts. A box that was ticked or a field that
+// was clicked in keeps the focus long after, and must not hold anything
+// back.
 let seen = -1; // the number of the state the page shows
 let stale = false; // the server has something newer
 let working = 0; // requests of the user's own that are under way
+let holdPanel = false; // the panel is not to be drawn right now
+let panelStale = false; // and has something new to show when it may
 let live: EventSource | null = null;
 
-function inTheMiddle() {
-  return working > 0 || cy.nodes(":grabbed").nonempty() || !!document.activeElement?.closest("#panel input, #panel select, #panel textarea");
+function typing() {
+  const e = document.activeElement;
+  if (!e?.closest("#panel")) return false;
+  return e.matches("textarea, select, input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=button]):not([type=submit])");
 }
 
 async function catchUp() {
-  if (!stale || document.hidden || inTheMiddle()) return;
+  if (panelStale && !typing()) {
+    panelStale = false;
+    renderPanel();
+  }
+  if (!stale || document.hidden || working > 0 || cy.nodes(":grabbed").nonempty()) return;
   stale = false;
+  let t;
   try {
-    render(await api.getTopology());
+    t = await api.getTopology();
   } catch {
     stale = true; // the server is away, the next round may do better
+    return;
+  }
+  holdPanel = typing();
+  try {
+    render(t);
+  } finally {
+    holdPanel = false;
   }
 }
 // What had to wait is shown once the user is done.
-setInterval(catchUp, 1000);
+setInterval(catchUp, 500);
 
 // A page that nobody looks at does not listen. The server takes an open
 // stream as someone watching, and leaves the devices more alone when
@@ -1505,6 +1527,12 @@ function setPanelWidth(w: number) {
 if (panelWidth) setPanelWidth(panelWidth);
 
 function renderPanel() {
+  // The map is being brought up to date while the user types in the
+  // panel. The panel is drawn when they are done.
+  if (holdPanel) {
+    panelStale = true;
+    return;
+  }
   drawPanel();
   const w = $("#panel").offsetWidth;
   if (w > panelWidth) setPanelWidth(w);

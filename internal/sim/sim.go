@@ -245,6 +245,12 @@ func (n *Network) Start() {
 func (n *Network) Close() {
 	for _, d := range n.Devices {
 		if d.srv != nil {
+			// Closing waits for requests that are being served, and a
+			// stream is one for as long as someone listens. So the
+			// streams are ended first, and no new ones are taken.
+			d.ServeStreams(false)
+			d.dropStreams()
+			d.srv.CloseClientConnections()
 			d.srv.Close()
 		}
 		if d.ssh != nil {
