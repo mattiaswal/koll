@@ -496,3 +496,7 @@ LLDP neighbors. With an older one, each device is added by address.
     web                 the UI, TypeScript with Cytoscape.js and xterm.js
 
 `make test` runs the tests against the fake devices.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
