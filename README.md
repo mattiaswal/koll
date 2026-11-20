@@ -18,11 +18,14 @@ addresses and alarms, since those are read from standard models, but
 Koll has only been run against Infix. See
 [How it talks to the devices](#how-it-talks-to-the-devices).
 
-![Koll with a VLAN being planned between two hosts](doc/overview.png)
+![Koll with a VLAN being planned between two ports](doc/overview.png)
 
-The picture shows a VLAN being set up between two PCs. The two PCs were
-clicked. The seven switches between them, and what changes on each, came
-from Koll.
+The picture shows a VLAN being set up between a port on `access5` and a
+port on `access4`. The two ports were picked. The nine switches the VLAN
+has to pass, and what changes on each, came from Koll. The devices here
+and in the other pictures are Infix virtual machines, started with
+`make sim`. `tollan` in the middle is the machine Koll runs on, which
+every device sees on its management port.
 
 ## What it does
 
@@ -213,6 +216,8 @@ Click a device for its ports, addresses, software and alarms. Click a
 link for what each end reports. With nothing selected, the side panel
 lists the alarms and the IP networks.
 
+![The map with the alarms and IP networks of the whole network in the side panel](doc/map.png)
+
 What the look of a device says:
 
 | | |
@@ -340,6 +345,8 @@ Select a device to see its addresses. Add one by picking the interface
 and typing the address with its prefix length. Press Remove next to one
 to take it away.
 
+![A selected device with its addresses, alarms and ports](doc/device.png)
+
 Koll refuses an address that another device or interface already has,
 a second interface of the same device in the same network, the network
 and broadcast addresses, and an address on a bridge port. Only an
@@ -426,6 +433,8 @@ the software file and a canary. Devices are of the same type when they
 report the same software compatibility, such as `infix-x86_64`, which is
 what decides whether a file fits.
 
+![The upgrade box with type of device, software file and canary](doc/upgrade.png)
+
 1. The canary goes through the whole upgrade alone. It installs the
    file, restarts, and has to come back running the new software. If it
    does not, the upgrade stops and no other device is touched.
@@ -462,6 +471,8 @@ Things to know:
 Select a device and press Console to get a terminal on it under the map.
 Koll logs in over SSH on port 22 with the user and password the
 device was added with. One console is open at a time.
+
+![A console on a device, open under the map](doc/console.png)
 
 ## How it talks to the devices
 
