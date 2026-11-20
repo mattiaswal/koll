@@ -1,17 +1,21 @@
 # Koll
 
-Koll shows a network of RESTCONF devices as one map and lets you
-change it as one thing. You point at the two ends of what you want, and
-the switches in between are worked out and configured for you.
+Koll shows a network of [Infix](https://github.com/kernelkit/infix)
+devices as one map and lets you change it as one thing. You point at the
+two ends of what you want, and the switches in between are worked out
+and configured for you.
 
 The name is Swedish. To "ha koll" on something is to keep an eye on it
 and have it under control. Koll asks every device who its neighbors are,
 over LLDP, and that is how it finds the network. Then it goes in over
 RESTCONF and changes things. The command is `koll`.
 
-It works with any device that speaks RESTCONF and has the standard
-models. Setting up VLANs and upgrading software is so far only done for
-[Infix](https://github.com/kernelkit/infix), see
+Almost everything Koll configures needs Infix's own YANG models.
+Bridges, VLANs, VLAN interfaces and software upgrade are all written
+through them, so on a device that is not Infix there is little Koll
+can change. Such a device can still show up on the map with its ports,
+addresses and alarms, since those are read from standard models, but
+Koll has only been run against Infix. See
 [How it talks to the devices](#how-it-talks-to-the-devices).
 
 ![Koll with a VLAN being planned between two hosts](doc/overview.png)
@@ -471,10 +475,20 @@ device was added with. One console is open at a time.
 | Bridges, VLANs, VLAN interfaces, wifi | `infix-interfaces` |
 | Software and upgrade | `infix-system` |
 
-The first five rows are standard models and work on any device that has
-them. The last two are Infix's own. A device without `infix-interfaces`
-shows up on the map with its ports, addresses and alarms, but Koll
-does not set up VLANs on it.
+The last two rows are Infix's own models, and almost all configuration
+goes through them: how a port joins a bridge, how a VLAN is put on it,
+how a VLAN gets an interface with an address, and how software is
+installed. What Koll can configure without them is an IP address on an
+interface, switching a port off, and saving running config to startup.
+A device without `infix-interfaces` gets no VLANs set up by
+Koll, and one without `infix-system` cannot be upgraded. A device with
+the standard `ieee802-dot1q-bridge` model is recognized, but nothing is
+written for it yet.
+
+The first five rows are standard models. They should work on any device
+that has them, so that it shows up on the map with its ports, addresses
+and alarms. This has only been tested on Infix and on the fake devices,
+which are made to answer like Infix.
 
 Some of it depends on the Infix version. Finding the whole network from
 one device needs an Infix that reports the management address of its
