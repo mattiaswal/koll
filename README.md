@@ -21,11 +21,11 @@ Koll has only been run against Infix. See
 ![Koll with a VLAN being planned between two ports](doc/overview.png)
 
 The picture shows a VLAN being set up between a port on `access5` and a
-port on `access4`. The two ports were picked. The nine switches the VLAN
-has to pass, and what changes on each, came from Koll. The devices here
-and in the other pictures are Infix virtual machines, started with
-`make sim`. `tollan` in the middle is the machine Koll runs on, which
-every device sees on its management port.
+port on `access4`. Only the two ports were picked by hand. Koll worked
+out the nine switches the VLAN has to pass and what changes on each. The
+devices here and in the other pictures are Infix virtual machines,
+started with `make sim`. `tollan` in the middle is the machine Koll runs
+on, which every device sees on its management port.
 
 ## What it does
 
@@ -35,8 +35,8 @@ See the network:
 - What every link carries: speed, VLANs, spanning tree state, signal.
 - The IP addresses and networks in use, and who is on each.
 - Alarms, on the device that has them, as they happen.
-- Changes as they happen: a link that goes down, a neighbor that
-  appears, a setting someone else changed. No refresh needed.
+- Changes as they happen, without a refresh: a link that goes down, a
+  neighbor that appears, a setting someone else changed.
 - Which devices have changes that are not saved to startup.
 
 Change the network:
@@ -90,18 +90,18 @@ To try it without installing, `make` and then `./koll` is enough.
     koll
 
 Open http://127.0.0.1:8080 and add one device by address, with its user
-and password. Its login is then tried on every neighbor it reports, and
-on theirs, so one device usually brings in the whole network. A neighbor
-that does not accept the login is drawn dashed and can be added with its
-own.
+and password. Koll then tries the same login on every neighbor it
+reports, and on theirs, so one device usually brings in the whole
+network. A neighbor that does not accept the login is drawn dashed and
+can be added with its own.
 
 A device with several addresses advertises one of them over LLDP, and it
-can be one there is no route to from where Koll runs. So every
-address a neighbor may have is tried: all it advertises, and the ones
-the devices already on the map have seen its MAC address answer for, in
+can be one there is no route to from where Koll runs. So Koll tries
+every address a neighbor may have: all it advertises, and the ones the
+devices already on the map have seen its MAC address answer for, in
 their ARP and IPv6 neighbor tables.
 
-They are tried in this order, and the first that answers is used:
+It tries them in this order and uses the first that answers:
 
 1. An address in the same network as the address Koll reaches
    the device next to it on. That network is known to work from here.
@@ -201,9 +201,8 @@ only found on real Infix, so what works here is not proof.
 ## The map
 
 Infix devices are drawn as Jack, the Infix penguin. Other managed
-devices are a plain box.
-A device that is only seen through a neighbor, such as a PC or a switch
-nobody has added, is a dashed box.
+devices are a plain box. A device that is only seen through a neighbor,
+such as a PC or a switch nobody has added, is a dashed box.
 
 The first time, the map is laid out with as few crossing links as
 Koll can find. After that every device stays where it is, and where
@@ -252,20 +251,20 @@ access port meets a plain port. Anything else is marked.
 
 ### What is current and what is not
 
-The map follows the network by itself. Koll holds a
-notification stream open to each device, RESTCONF over server-sent
-events, and the device says when something on it changes: an interface
-or its addresses, the LLDP neighbors, the alarms, or the configuration.
-Koll then reads that device again, and the page is told over a
-stream of its own. A change shows in under a second on a network where
-the devices answer quickly. Nothing is asked for on a timer, so a
-network where nothing happens is left alone.
+The map follows the network by itself. Koll holds a notification
+stream open to each device, RESTCONF over server-sent events, and the
+device says when something on it changes: an interface or its addresses,
+the LLDP neighbors, the alarms, or the configuration. Koll then reads
+that device again and tells the page over a stream of its own. A change
+shows in under a second on a network where the devices answer quickly.
+Koll asks for nothing on a timer, so a network where nothing happens is
+left alone.
 
 While you type in a field, have a menu open or drag a device, the page
-waits with what is new until you are done.
+holds back what is new until you are done.
 
-This needs a device that serves the streams and tells about changes to
-its state, which Infix does with the changes planned for v26.11. A
+This needs a device that serves the streams and reports changes to its
+state, which Infix does with the changes planned for v26.11. A
 device that does not is not followed. It is as it was when it was last
 read, its panel says so, and Refresh reads it again. Koll keeps
 trying to open its streams, so it is followed once it serves them.
@@ -327,12 +326,12 @@ Things to know:
 A device can take a change into its configuration, answer that all went
 well, and then fail to put it into effect. So after writing a VLAN or a
 VLAN interface, Koll reads the device and looks for the change in
-what the device actually does. If it is not there, the device is
+its state. If it is not there, the device is
 reported as failed, with what is missing, and the devices after it are
 not written to. The configuration and the state of that one device then
 differ, and its log says why.
 
-This is not hypothetical. An earlier Infix build could not change a
+This has happened. An earlier Infix build could not change a
 bridge that ran spanning tree and had a VLAN: the kernel refused with
 "MST mode can't be changed while VLANs exist", and every later change to
 that bridge was stored but not done. That is fixed in Infix since. On a
@@ -442,8 +441,8 @@ what decides whether a file fits.
 3. When all of them have, they are restarted in one go, the ones
    furthest from this machine first.
 
-The order matters. A device that others are reached through must not go
-down before they have been told to restart. It comes from the map,
+The order is there so that a device others are reached through does not
+go down before they have been told to restart. It comes from the map,
 counting links from where this machine is on it. If a device still
 answers on its old run afterwards, the restart is asked for again.
 
