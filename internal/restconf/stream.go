@@ -12,31 +12,46 @@ import (
 	"time"
 )
 
-// Subscribe asks the device for a stream of notifications, RFC 8650,
-// and returns where the stream is read. input is the input of the
-// establish-subscription operation: a named stream, or a datastore and a
-// filter for the changes in it.
+// Subscription is a stream of notifications a device has agreed to
+// send.
+type Subscription struct {
+	ID   int64  // what the device calls it, for Unsubscribe
+	Path string // where the stream is read, for Events
+}
+
+// Subscribe asks the device for a stream of notifications, RFC 8650.
+// input is the input of the establish-subscription operation: a named
+// stream, or a datastore and a filter for the changes in it.
 //
 // The device removes a subscription that nobody reads within a minute.
-func (c *Client) Subscribe(ctx context.Context, input map[string]any) (string, error) {
+func (c *Client) Subscribe(ctx context.Context, input map[string]any) (Subscription, error) {
 	var out struct {
 		Output struct {
+			ID  int64  `json:"id"`
 			URI string `json:"ietf-restconf-subscribed-notifications:uri"`
 		} `json:"ietf-subscribed-notifications:output"`
 	}
 	err := c.RPC(ctx, "ietf-subscribed-notifications:establish-subscription",
 		map[string]any{"ietf-subscribed-notifications:input": input}, &out)
 	if err != nil {
-		return "", err
+		return Subscription{}, err
 	}
 	// The device builds the address from how it was asked, and may
 	// get the host wrong behind a proxy. Only the path is taken, and
 	// read on the address the device is known by here.
 	u, err := url.Parse(out.Output.URI)
 	if err != nil || u.Path == "" {
-		return "", fmt.Errorf("the device gave no stream to read: %q", out.Output.URI)
+		return Subscription{}, fmt.Errorf("the device gave no stream to read: %q", out.Output.URI)
 	}
-	return u.Path, nil
+	return Subscription{ID: out.Output.ID, Path: u.Path}, nil
+}
+
+// Unsubscribe ends a subscription, RFC 8639. A device lets one client have only
+// so many streams, and holds on to one that was just dropped for a
+// while, so a stream that is no longer wanted is handed back.
+func (c *Client) Unsubscribe(ctx context.Context, sub Subscription) error {
+	return c.RPC(ctx, "ietf-subscribed-notifications:delete-subscription",
+		map[string]any{"ietf-subscribed-notifications:input": map[string]any{"id": sub.ID}}, nil)
 }
 
 // OnChange is the input for a subscription to the changes of a part of

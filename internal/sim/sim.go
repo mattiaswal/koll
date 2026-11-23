@@ -63,6 +63,12 @@ type Device struct {
 	// NoStreams makes the device refuse subscriptions to
 	// notifications, as Infix did before it served the streams.
 	NoStreams bool
+	// Busy makes the device refuse to open a stream, as Infix does
+	// for a client that has too many open already.
+	Busy bool
+	// LosePatch is the number of a change that is never sent on a
+	// stream, as when a connection drops one.
+	LosePatch int
 	// OnWrite is called when the device gets a change to its
 	// configuration, before it takes it.
 	OnWrite func()
@@ -82,6 +88,7 @@ type Device struct {
 	subMu sync.Mutex
 	subs  map[string]*subscription // streams that clients have asked for
 	nsub  int
+	ended int // subscriptions that a client has ended
 
 	mu       sync.Mutex
 	ifcfg    map[string]obj // running interface config by name
@@ -673,6 +680,9 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/ietf-subscribed-notifications:establish-subscription":
 		d.subscribe(w, r)
+		return
+	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/ietf-subscribed-notifications:delete-subscription":
+		d.unsubscribe(w, r)
 		return
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/streams/subscribed/"):
 		d.stream(w, r)

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mattiaswal/koll/internal/device"
@@ -28,8 +30,9 @@ import (
 
 var (
 	// watchIdle is how long a stream may say nothing before it is
-	// taken to be dead. Infix sends a line every 55 seconds.
-	watchIdle = 150 * time.Second
+	// taken to be dead. Infix sends a line every 55 seconds, and
+	// says to give up on a stream after two minutes of nothing.
+	watchIdle = 2 * time.Minute
 	// watchSettle is how long to wait after a device has said that
 	// something changed before reading it. One change on a device is
 	// often told in several events, a link that goes down takes
@@ -210,15 +213,32 @@ const (
 )
 
 // follow opens the streams of a device and acts on what comes on them,
-// until one of them breaks. It reports whether the streams were open
-// at all. catchUp is set when they have been open before: what was
-// missed in between is then read.
+// until one of them breaks. It reports whether the device sent
+// anything on them at all. A stream that is refused when it is opened,
+// as when the device has too many open already, was never open.
+// catchUp is set when they have been open before: what was missed in
+// between is then read.
 func (s *Server) follow(ctx context.Context, d project.Device, catchUp bool) (opened bool, err error) {
 	c := s.client(d)
 	sctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	config, err1 := c.Subscribe(sctx, restconf.Stream("NETCONF"))
 	state, err2 := c.Subscribe(sctx, restconf.OnChange("operational", watchFilter))
 	cancel()
+	// The device keeps a subscription for a while after its stream
+	// has closed, and counts it against how many this machine may
+	// have. They are handed back, without anything waiting for it.
+	defer func() {
+		for sub, err := range map[restconf.Subscription]error{config: err1, state: err2} {
+			if err != nil {
+				continue
+			}
+			go func() {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				c.Unsubscribe(ctx, sub)
+			}()
+		}
+	}()
 	if err1 != nil || err2 != nil {
 		return false, errors.Join(err1, err2)
 	}
@@ -227,19 +247,33 @@ func (s *Server) follow(ctx context.Context, d project.Device, catchUp bool) (op
 	defer stop()
 	said := make(chan int, 64)
 	broke := make(chan error, 2)
-	first := true // the state stream begins with all it covers, which is no change
+	var live atomic.Bool
 	go func() {
-		broke <- c.Events(ctx, config, watchIdle, func([]byte) { said <- anything })
+		broke <- c.Events(ctx, config.Path, watchIdle, func([]byte) { said <- anything })
 	}()
 	go func() {
-		broke <- c.Events(ctx, state, watchIdle, func(ev []byte) {
-			if first {
-				first = false
+		last := 0 // the number of the latest change on this stream
+		broke <- c.Events(ctx, state.Path, watchIdle, func(ev []byte) {
+			if !live.Swap(true) {
 				s.setStreaming(d.ID, true)
 				s.changed() // the page shows which devices are followed
+			}
+			what, patch, start := changeIn(ev)
+			if start {
+				// The stream begins with all it covers, which is
+				// no change.
 				return
 			}
-			if what := changeIn(ev); what != nothing {
+			// The device numbers its changes from 1. A number
+			// that is skipped is a change that never arrived, and
+			// what it was about is not known.
+			if patch > 0 {
+				if patch != last+1 {
+					what = anything
+				}
+				last = patch
+			}
+			if what != nothing {
 				said <- what
 			}
 		})
@@ -252,7 +286,7 @@ func (s *Server) follow(ctx context.Context, d project.Device, catchUp bool) (op
 		var what int
 		select {
 		case err := <-broke:
-			return true, err
+			return live.Load(), err
 		case what = <-said:
 		}
 		// Wait until the device has gone quiet, but not for ever.
@@ -277,13 +311,18 @@ func (s *Server) follow(ctx context.Context, d project.Device, catchUp bool) (op
 	}
 }
 
-// changeIn tells what an event on the state stream is about.
-func changeIn(event []byte) int {
+// changeIn tells what an event on the state stream, RFC 8641, is about, and the
+// number the device gave the change, 0 when it has none. start is set
+// for the event a stream begins with, which holds the values as they
+// were when it was asked for.
+func changeIn(event []byte) (what, patch int, start bool) {
 	var ev struct {
 		N struct {
+			Start  *json.RawMessage `json:"ietf-yang-push:push-update"`
 			Change *struct {
 				Changes struct {
 					Patch struct {
+						ID   string `json:"patch-id"`
 						Edit []struct {
 							Target string `json:"target"`
 						} `json:"edit"`
@@ -292,10 +331,18 @@ func changeIn(event []byte) int {
 			} `json:"ietf-yang-push:push-change-update"`
 		} `json:"ietf-restconf:notification"`
 	}
-	if json.Unmarshal(event, &ev) != nil || ev.N.Change == nil {
-		return anything // not understood, so read it all
+	if json.Unmarshal(event, &ev) != nil {
+		return anything, 0, false // not understood, so read it all
 	}
-	what := nothing
+	if ev.N.Start != nil {
+		return nothing, 0, true
+	}
+	if ev.N.Change == nil {
+		return anything, 0, false
+	}
+	if n, ok := strings.CutPrefix(ev.N.Change.Changes.Patch.ID, "patch-"); ok {
+		patch, _ = strconv.Atoi(n)
+	}
 	for _, e := range ev.N.Change.Changes.Patch.Edit {
 		switch {
 		// The counters of an interface come along when something
@@ -308,7 +355,7 @@ func changeIn(event []byte) int {
 			what = anything
 		}
 	}
-	return what
+	return what, patch, false
 }
 
 // readAlarms reads only the alarms of a device, which is one small

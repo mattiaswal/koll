@@ -168,6 +168,57 @@ func TestWatchLetsGoOfARemovedDevice(t *testing.T) {
 	until(t, "the streams to close", func() bool { return dev(n, "access2").Streams() == 0 })
 }
 
+// The streams of a device that is let go of are handed back to it, so
+// that they do not count against how many this machine may have.
+func TestWatchHandsItsStreamsBack(t *testing.T) {
+	s, n, ids := watched(t)
+	call(t, s, "DELETE", "/api/devices/"+ids["access2"], nil, 200)
+	until(t, "both subscriptions to be ended", func() bool { return dev(n, "access2").Ended() == 2 })
+}
+
+// The device numbers its changes. When a number is skipped a change
+// was lost, and nobody knows what it was about, so the whole device is
+// read and not only what the next change names.
+func TestWatchReadsAllAfterALostChange(t *testing.T) {
+	s, n, _ := watched(t)
+	core1 := dev(n, "core1")
+	core1.LosePatch = 1
+	// Something changes on the device, and the word about it is lost.
+	core1.SetConfig("e7", map[string]any{"description": "nobody was told"})
+	core1.SetAlarms(map[string]string{"major": "lost"})
+	// The next change is only about the alarms.
+	core1.SetAlarms(map[string]string{"critical": "Fan failed"})
+	until(t, "the alarm to show", func() bool { return show(t, s, "core1").Alarm == "Fan failed" })
+	until(t, "the lost change to show", func() bool { return config(t, s, "core1") == "unsaved" })
+}
+
+// A device that refuses to open a stream, as when it has too many open
+// already, is not followed, and is not asked again and again as if its
+// streams had been open and had broken.
+func TestWatchBacksOffFromARefusedStream(t *testing.T) {
+	s, n, ids := demo(t)
+	dev(n, "core1").Busy = true
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go s.Watch(ctx)
+	until(t, "the other streams to open", func() bool {
+		for name, id := range ids {
+			if name != "core1" && !s.Streaming(id) {
+				return false
+			}
+		}
+		return true
+	})
+	before := s.Seq()
+	time.Sleep(400 * time.Millisecond)
+	if s.Streaming(ids["core1"]) {
+		t.Fatal("core1 refuses its streams and is said to have one open")
+	}
+	if now := s.Seq(); now != before {
+		t.Fatalf("the pages were told %d times about a device that only refuses", now-before)
+	}
+}
+
 // The page is told over a stream of its own: a number when it starts
 // to listen, and a higher one when there is something new.
 func TestEventsToThePage(t *testing.T) {

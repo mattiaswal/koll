@@ -20,6 +20,8 @@ type subscription struct {
 	// about changes to the configuration.
 	state bool
 	ch    chan []byte
+	patch int  // the changes sent so far, which they are numbered by
+	open  bool // a client is reading it
 }
 
 func event(name string, body obj) []byte {
@@ -61,21 +63,61 @@ func (d *Device) subscribe(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
+// unsubscribe answers the delete-subscription operation.
+func (d *Device) unsubscribe(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Input struct {
+			ID int `json:"id"`
+		} `json:"ietf-subscribed-notifications:input"`
+	}
+	raw, _ := io.ReadAll(r.Body)
+	json.Unmarshal(raw, &in)
+	id := fmt.Sprint(in.Input.ID)
+	d.subMu.Lock()
+	s := d.subs[id]
+	if s != nil {
+		close(s.ch)
+		delete(d.subs, id)
+		d.ended++
+	}
+	d.subMu.Unlock()
+	if s == nil {
+		fail(w, http.StatusBadRequest, "invalid-value", "no such subscription")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // stream serves a subscription until the client goes away or the
 // device restarts.
 func (d *Device) stream(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimPrefix(r.URL.Path, "/streams/subscribed/")
-	d.subMu.Lock()
-	sub := d.subs[id]
-	d.subMu.Unlock()
-	out, ok := w.(http.Flusher)
-	if sub == nil || !ok {
-		fail(w, http.StatusNotFound, "invalid-value", "no such subscription")
+	if d.Busy {
+		fail(w, http.StatusTooManyRequests, "resource-denied", "too many streams")
 		return
 	}
+	out, ok := w.(http.Flusher)
+	d.subMu.Lock()
+	sub := d.subs[id]
+	taken := sub != nil && sub.open
+	if sub != nil && ok && !taken {
+		sub.open = true
+	}
+	d.subMu.Unlock()
+	switch {
+	case sub == nil || !ok:
+		fail(w, http.StatusNotFound, "invalid-value", "no such subscription")
+		return
+	case taken:
+		fail(w, http.StatusConflict, "in-use", "the stream has a reader")
+		return
+	}
+	// The subscription outlives its reader, as on Infix, where it is
+	// kept for a minute. Here it stays until the client ends it or the
+	// device restarts.
 	defer func() {
 		d.subMu.Lock()
-		delete(d.subs, id)
+		sub.open = false
 		d.subMu.Unlock()
 	}()
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -107,19 +149,23 @@ func (d *Device) stream(w http.ResponseWriter, r *http.Request) {
 // says that it was the configuration that changed, which the NETCONF
 // stream tells about. A change of configuration shows in the state too.
 func (d *Device) tell(target string, config bool) {
-	change := event("ietf-yang-push:push-change-update", obj{"datastore-changes": obj{"yang-patch": obj{
-		"patch-id": "patch", "edit": []obj{{"edit-id": "edit", "operation": "replace", "target": target}},
-	}}})
 	edit := event("ietf-netconf-notifications:netconf-config-change", obj{"datastore": "running"})
 	d.subMu.Lock()
 	defer d.subMu.Unlock()
 	for _, s := range d.subs {
-		ev := change
-		if !s.state {
-			if !config {
+		ev := edit
+		if s.state {
+			// Changes are numbered from 1 in each subscription.
+			s.patch++
+			if s.patch == d.LosePatch {
 				continue
 			}
-			ev = edit
+			ev = event("ietf-yang-push:push-change-update", obj{"datastore-changes": obj{"yang-patch": obj{
+				"patch-id": fmt.Sprintf("patch-%d", s.patch),
+				"edit":     []obj{{"edit-id": "edit-1", "operation": "replace", "target": target}},
+			}}})
+		} else if !config {
+			continue
 		}
 		select {
 		case s.ch <- ev:
@@ -155,9 +201,23 @@ func (d *Device) ServeStreams(on bool) {
 	d.subMu.Unlock()
 }
 
+// Ended is how many subscriptions clients have ended by asking, and
+// not by just going away.
+func (d *Device) Ended() int {
+	d.subMu.Lock()
+	defer d.subMu.Unlock()
+	return d.ended
+}
+
 // Streams is how many streams clients have open to the device.
 func (d *Device) Streams() int {
 	d.subMu.Lock()
 	defer d.subMu.Unlock()
-	return len(d.subs)
+	n := 0
+	for _, s := range d.subs {
+		if s.open {
+			n++
+		}
+	}
+	return n
 }
