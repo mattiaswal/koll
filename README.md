@@ -153,6 +153,7 @@ several, and start Koll with the one you want.
 | `-watch` | `true` | Follow each device and show changes as they happen. |
 | `-app` | | Run as a program on the desktop, see below. |
 | `-browser` | | The browser `-app` shows its window with. |
+| `-tui` | | Show the UI in the terminal, see below. |
 | `-qemu` | | Run against Infix in QEMU, see below. |
 | `-qemu-bridge` | `virbr0` | Host bridge for the virtual machines. |
 | `-sim` | | Run against built-in fake devices, see below. |
@@ -179,6 +180,39 @@ does not offer to remember the passwords of the devices. The width of
 the panel is for the same reason not remembered between runs. Without
 such a browser, run `koll` without `-app` and open the address in any
 browser.
+
+### In a terminal
+
+    koll -tui
+
+This shows the UI in the terminal Koll is started in, for where there is
+no desktop: over SSH, or on a console. It asks for the login the same
+way the page does.
+
+There are four lists: the devices, the links between them, the alarms
+and the IP networks. Enter on a device, or on an alarm, opens the device
+with its addresses, alarms and ports.
+
+| Key | |
+|---|---|
+| Up, Down, PgUp, PgDn, `j`, `k` | Move in a list, scroll in a device. |
+| Enter | Open the device. |
+| Esc | Back to the list, or out of a question. |
+| Tab, `1` to `4` | Another list. |
+| `r` | Read every device again. |
+| `a` | Add a device. |
+| `l` | Log in to the devices that need it. |
+| `s` | Save to startup, on the open device or on all, after asking. |
+| `q` | Quit. |
+
+Changes show as they happen, as on the page. What is done by pointing at
+the map is not here: a new VLAN, IP addresses, unused ports, upgrade,
+backup and the console. The page is served at the same time, on a port
+of its own choosing on localhost unless `-listen` says another, so
+those can be done there. Colours are left out when `NO_COLOR` is set.
+
+The screen is drawn with plain terminal escape sequences and not with
+the curses library, which would have to be linked in.
 
 ### Before you put it on a network
 

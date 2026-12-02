@@ -21,6 +21,7 @@ import (
 	"github.com/mattiaswal/koll/internal/qemu"
 	"github.com/mattiaswal/koll/internal/server"
 	"github.com/mattiaswal/koll/internal/sim"
+	"github.com/mattiaswal/koll/internal/tui"
 	"github.com/mattiaswal/koll/internal/window"
 	"github.com/mattiaswal/koll/web"
 )
@@ -34,6 +35,7 @@ func main() {
 	watch := flag.Bool("watch", true, "hold a notification stream open to each device and show changes as they happen")
 	bridge := flag.String("qemu-bridge", "virbr0", "host bridge for the management ports of the virtual machines")
 	app := flag.Bool("app", false, "run as a program on the desktop: show the UI in a window of its own, and stop when the window is closed")
+	text := flag.Bool("tui", false, "show the UI in this terminal, for where there is no desktop")
 	browser := flag.String("browser", "", "the browser to show the window of -app with, of the Chromium kind. The default is the first one found")
 	flag.Parse()
 	given := map[string]bool{}
@@ -41,6 +43,14 @@ func main() {
 
 	if *fake || *image != "" {
 		*file = ""
+	}
+	if *app && *text {
+		log.Fatal("-app and -tui are two ways to show the UI, pick one")
+	}
+	// The page is still served, for whoever wants it, on a port
+	// nobody has to pick.
+	if *text && !given["listen"] {
+		*listen = "127.0.0.1:0"
 	}
 	// The window, when there is to be one.
 	var show func(url string) *exec.Cmd
@@ -233,6 +243,22 @@ func main() {
 			// Leave the same way as on Ctrl-C.
 			sig <- syscall.SIGTERM
 		}()
+	}
+	if *text {
+		go http.Serve(l, s)
+		// What is logged from here on would be written across the
+		// screen.
+		lines := tui.NewLog()
+		log.SetOutput(lines)
+		err := tui.Run(context.Background(), url, lines)
+		log.SetOutput(os.Stderr)
+		if err != nil {
+			cleanup()
+			log.Fatal(err)
+		}
+		// Leave the same way as on Ctrl-C.
+		sig <- syscall.SIGTERM
+		select {}
 	}
 	err = http.Serve(l, s)
 	cleanup()

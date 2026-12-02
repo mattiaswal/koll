@@ -1,0 +1,673 @@
+// Package tui is the tool in a terminal, for where there is no
+// desktop to show the page on: over SSH, or on a console.
+//
+// It is another face on the same server as the page has, and talks to
+// it the same way, over HTTP. So it shows what the page shows, and
+// what is done in one is seen in the other. It has the lists and the
+// everyday things: log in, add a device, read again, save to startup.
+// What needs the map to point at, as a VLAN between two ports, is
+// done on the page.
+//
+// The screen is drawn with plain escape sequences, the ones every
+// terminal since the VT100 takes. Curses itself would bring a C
+// library into a tool that is otherwise one static binary.
+package tui
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/term"
+)
+
+// client is the server, as the page sees it.
+type client struct {
+	base string
+	hc   *http.Client
+}
+
+func (c *client) call(ctx context.Context, method, path string, body, out any) error {
+	var rd io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode >= 300 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &e) == nil && e.Error != "" {
+			return fmt.Errorf("%s", e.Error)
+		}
+		return fmt.Errorf("%s", resp.Status)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(raw, out)
+}
+
+// events tells each time the server has something new, until ctx ends.
+// The stream is opened again when it breaks.
+func (c *client) events(ctx context.Context, news func()) {
+	for ctx.Err() == nil {
+		req, _ := http.NewRequestWithContext(ctx, "GET", c.base+"/api/events", nil)
+		resp, err := (&http.Client{}).Do(req) // no timeout, it is meant to stay open
+		if err == nil {
+			sc := bufio.NewScanner(resp.Body)
+			for sc.Scan() {
+				if strings.HasPrefix(sc.Text(), "data:") {
+					news()
+				}
+			}
+			resp.Body.Close()
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// What a key press comes to.
+type key struct {
+	r    rune // a character, zero for the named ones below
+	name string
+}
+
+// keys reads the terminal and sends what is pressed.
+func keys(in io.Reader, out chan<- key) {
+	buf := make([]byte, 64)
+	for {
+		n, err := in.Read(buf)
+		if err != nil {
+			close(out)
+			return
+		}
+		b := buf[:n]
+		for len(b) > 0 {
+			if b[0] == 0x1b {
+				// An arrow and its like come as one read. Escape
+				// alone is the key itself.
+				names := map[string]string{
+					"\x1b[A": "up", "\x1b[B": "down", "\x1b[C": "right", "\x1b[D": "left",
+					"\x1bOA": "up", "\x1bOB": "down", "\x1bOC": "right", "\x1bOD": "left",
+					"\x1b[5~": "pgup", "\x1b[6~": "pgdn", "\x1b[H": "home", "\x1b[F": "end",
+					"\x1b[1~": "home", "\x1b[4~": "end", "\x1bOH": "home", "\x1bOF": "end",
+				}
+				found := false
+				for seq, name := range names {
+					if bytes.HasPrefix(b, []byte(seq)) {
+						out <- key{name: name}
+						b, found = b[len(seq):], true
+						break
+					}
+				}
+				if !found {
+					if len(b) > 1 && (b[1] == '[' || b[1] == 'O') {
+						// A key this tool has no use for. Its
+						// rest is not characters.
+						b = nil
+						continue
+					}
+					// The key itself, with whatever was typed
+					// right after it.
+					out <- key{name: "esc"}
+					b = b[1:]
+				}
+				continue
+			}
+			r, size := utf8.DecodeRune(b)
+			b = b[size:]
+			switch r {
+			case '\r', '\n':
+				out <- key{name: "enter"}
+			case '\t':
+				out <- key{name: "tab"}
+			case 0x7f, 0x08:
+				out <- key{name: "backspace"}
+			case 0x03:
+				out <- key{name: "quit"} // Ctrl-C, which raw mode does not turn into a signal
+			default:
+				if r >= 0x20 && r != utf8.RuneError {
+					out <- key{r: r}
+				}
+			}
+		}
+	}
+}
+
+// prompt is a question on the bottom line.
+type prompt struct {
+	label  string
+	value  []rune
+	secret bool
+	done   func(string)
+}
+
+type model struct {
+	c   *client
+	ctx context.Context
+
+	topo   topo
+	tab    int
+	cur    [tabs]int // the row the cursor is on, per list
+	open   string    // the device that is open, empty for the lists
+	scroll int       // how far down the open device is scrolled
+
+	note    string // what the tool last had to say
+	noteBad bool
+	busy    int
+	prompt  *prompt
+	asked   bool // the login was asked for once by itself
+
+	w, h int
+	// results come here from what runs beside the screen.
+	results chan func()
+}
+
+// do runs something that takes time beside the screen, and then fn
+// with how it went, back where the screen is drawn.
+func (m *model) do(what string, work func() error, then func(error)) {
+	m.busy++
+	m.note, m.noteBad = what, false
+	go func() {
+		err := work()
+		m.results <- func() {
+			m.busy--
+			if then != nil {
+				then(err)
+				return
+			}
+			if err != nil {
+				m.note, m.noteBad = err.Error(), true
+			} else if m.busy == 0 {
+				m.note = ""
+			}
+		}
+	}()
+}
+
+// fetch runs a call that answers with the topology, and shows it.
+func (m *model) fetch(what, method, path string, body any) {
+	var t topo
+	m.do(what, func() error { return m.c.call(m.ctx, method, path, body, &t) }, func(err error) {
+		if err != nil {
+			m.note, m.noteBad = err.Error(), true
+			return
+		}
+		m.topo = t
+		if m.busy == 0 {
+			m.note = ""
+		}
+		m.settle()
+	})
+}
+
+// settle keeps the cursors on rows that are there, after the lists
+// have changed under them.
+func (m *model) settle() {
+	for tab := range m.cur {
+		n := len(build(&m.topo, tab).rows)
+		m.cur[tab] = max(0, min(m.cur[tab], n-1))
+	}
+	// A tool that has just started knows the devices but not the
+	// login. Ask once without being asked, as the page does.
+	if len(m.topo.Locked) > 0 && !m.asked && m.prompt == nil {
+		m.asked = true
+		m.login()
+	}
+}
+
+func (m *model) ask(label, value string, secret bool, done func(string)) {
+	m.prompt = &prompt{label: label, value: []rune(value), secret: secret, done: done}
+}
+
+func (m *model) login() {
+	if len(m.topo.Locked) == 0 {
+		m.note, m.noteBad = "Every device is logged in to.", false
+		return
+	}
+	n := len(m.topo.Locked)
+	m.ask(fmt.Sprintf("Log in to %d %s. User", n, plural(n, "device")), "admin", false, func(user string) {
+		m.ask("Password for "+user, "", true, func(pass string) {
+			before := len(m.topo.Locked)
+			var t topo
+			m.do("Logging in…", func() error {
+				return m.c.call(m.ctx, "POST", "/api/login", map[string]string{"username": user, "password": pass}, &t)
+			}, func(err error) {
+				if err != nil {
+					m.note, m.noteBad = err.Error(), true
+					return
+				}
+				m.topo = t
+				m.settle()
+				switch left := len(t.Locked); {
+				case left == 0:
+					m.note, m.noteBad = "Logged in.", false
+				case left == before:
+					m.note, m.noteBad = "No device took that login. Press l to try another.", true
+				default:
+					m.note, m.noteBad = fmt.Sprintf("%d %s did not take that login. Press l to try another for them.", left, plural(left, "device")), true
+				}
+			})
+		})
+	})
+}
+
+func (m *model) add() {
+	m.ask("Add a device. Address, host[:port]", "", false, func(addr string) {
+		if strings.TrimSpace(addr) == "" {
+			return
+		}
+		m.ask("User on "+addr, "admin", false, func(user string) {
+			m.ask("Password for "+user, "", true, func(pass string) {
+				m.fetch("Adding "+addr+" and following its neighbors…", "POST", "/api/devices",
+					map[string]string{"address": addr, "username": user, "password": pass})
+			})
+		})
+	})
+}
+
+// save copies running to startup, on the open device or on every
+// device where they differ, after a yes.
+func (m *model) save() {
+	var ids, names []string
+	for _, n := range m.topo.managed() {
+		if n.Info != nil && n.Info.Config == "unsaved" && (m.open == "" || m.open == n.ID) {
+			ids, names = append(ids, n.ID), append(names, n.Label)
+		}
+	}
+	if len(ids) == 0 {
+		m.note, m.noteBad = "Nothing to save, the running config is in startup.", false
+		return
+	}
+	m.ask(fmt.Sprintf("Save the running config to startup on %s? y/n", strings.Join(names, ", ")), "", false, func(yes string) {
+		if !strings.HasPrefix(strings.ToLower(yes), "y") {
+			return
+		}
+		var r struct {
+			Results []struct {
+				Label, Error string
+			}
+			Topology topo
+		}
+		m.do("Saving…", func() error {
+			return m.c.call(m.ctx, "POST", "/api/save", map[string]any{"nodes": ids}, &r)
+		}, func(err error) {
+			if err != nil {
+				m.note, m.noteBad = err.Error(), true
+				return
+			}
+			m.topo = r.Topology
+			m.settle()
+			var failed []string
+			for _, x := range r.Results {
+				if x.Error != "" {
+					failed = append(failed, fmt.Sprintf("%s (%s)", x.Label, x.Error))
+				}
+			}
+			if len(failed) > 0 {
+				m.note, m.noteBad = "Not saved on "+strings.Join(failed, ", "), true
+			} else {
+				m.note, m.noteBad = fmt.Sprintf("Saved on %d %s.", len(r.Results), plural(len(r.Results), "device")), false
+			}
+		})
+	})
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return word
+	}
+	return word + "s"
+}
+
+// rows is how many lines there are for a list or a device, between
+// the two lines at the top and the two at the bottom.
+func (m *model) rows() int { return max(m.h-5, 1) }
+
+// press acts on a key. It says false when the tool is to stop.
+func (m *model) press(k key) bool {
+	if p := m.prompt; p != nil {
+		switch {
+		case k.name == "quit":
+			return false
+		case k.name == "esc":
+			m.prompt = nil
+		case k.name == "enter":
+			m.prompt = nil
+			p.done(string(p.value))
+		case k.name == "backspace":
+			if len(p.value) > 0 {
+				p.value = p.value[:len(p.value)-1]
+			}
+		case k.r != 0:
+			p.value = append(p.value, k.r)
+		}
+		return true
+	}
+	if k.name == "quit" || k.r == 'q' {
+		return false
+	}
+	// The same everywhere.
+	switch k.r {
+	case 'r':
+		m.fetch("Reading every device…", "POST", "/api/refresh", nil)
+		return true
+	case 'l':
+		m.login()
+		return true
+	case 'a':
+		m.add()
+		return true
+	case 's':
+		m.save()
+		return true
+	}
+	// A list is picked by its number from anywhere.
+	if k.r >= '1' && k.r < '1'+tabs {
+		m.tab, m.open = int(k.r-'1'), ""
+		return true
+	}
+	page := m.rows()
+	if m.open != "" {
+		last := max(len(detail(&m.topo, m.open))-page, 0)
+		switch {
+		case k.name == "esc" || k.name == "left" || k.name == "backspace" || k.r == 'h':
+			m.open = ""
+		case k.name == "up" || k.r == 'k':
+			m.scroll--
+		case k.name == "down" || k.r == 'j':
+			m.scroll++
+		case k.name == "pgup":
+			m.scroll -= page
+		case k.name == "pgdn" || k.r == ' ':
+			m.scroll += page
+		case k.name == "home":
+			m.scroll = 0
+		case k.name == "end":
+			m.scroll = last
+		}
+		m.scroll = max(0, min(m.scroll, last))
+		return true
+	}
+	n := len(build(&m.topo, m.tab).rows)
+	cur := &m.cur[m.tab]
+	switch {
+	case k.name == "tab" || k.name == "right":
+		m.tab = (m.tab + 1) % tabs
+	case k.name == "left":
+		m.tab = (m.tab + tabs - 1) % tabs
+	case k.name == "up" || k.r == 'k':
+		*cur--
+	case k.name == "down" || k.r == 'j':
+		*cur++
+	case k.name == "pgup":
+		*cur -= page
+	case k.name == "pgdn" || k.r == ' ':
+		*cur += page
+	case k.name == "home":
+		*cur = 0
+	case k.name == "end":
+		*cur = n - 1
+	case k.name == "enter":
+		if rows := build(&m.topo, m.tab).rows; *cur < len(rows) && rows[*cur].id != "" {
+			m.open, m.scroll = rows[*cur].id, 0
+		}
+	}
+	if k.name != "tab" && k.name != "left" && k.name != "right" && k.r == 0 || k.r == 'j' || k.r == 'k' || k.r == ' ' {
+		*cur = max(0, min(*cur, n-1))
+	}
+	return true
+}
+
+// screen is what to show, a line of text and its colour for every row
+// of the terminal, and where the cursor of a prompt is.
+type screen struct {
+	lines  []line
+	marked int // the row under the cursor, -1 for none
+	curX   int // the column a prompt is typed at, -1 for none
+}
+
+func (m *model) view() screen {
+	s := screen{marked: -1, curX: -1}
+	put := func(c colour, text string) { s.lines = append(s.lines, line{text: text, colour: c}) }
+
+	// The top: the lists to pick from, and how the network is.
+	var top strings.Builder
+	top.WriteString("Koll  ")
+	for i, name := range tabNames {
+		if i == m.tab && m.open == "" {
+			fmt.Fprintf(&top, " [%d %s] ", i+1, name)
+		} else {
+			fmt.Fprintf(&top, "  %d %s  ", i+1, name)
+		}
+	}
+	// Where the page is, for what is done there.
+	if m.c != nil && utf8.RuneCountInString(top.String())+len(m.c.base)+2 <= m.w {
+		top.WriteString(strings.Repeat(" ", m.w-utf8.RuneCountInString(top.String())-len(m.c.base)))
+		top.WriteString(m.c.base)
+	}
+	put(head, top.String())
+	sum, c := summary(&m.topo)
+	put(c, sum)
+
+	page := m.rows()
+	if m.open != "" {
+		put(dim, "")
+		all := detail(&m.topo, m.open)
+		for i := m.scroll; i < len(all) && i < m.scroll+page; i++ {
+			s.lines = append(s.lines, all[i])
+		}
+	} else {
+		l := build(&m.topo, m.tab)
+		put(dim, l.head)
+		if len(l.rows) == 0 {
+			put(dim, map[int]string{
+				tabDevices: "No devices yet. Press a to add one by its address. Its neighbors are followed to the rest.",
+				tabLinks:   "No links.",
+				tabAlarms:  "No alarms.",
+				tabNets:    "No IP networks.",
+			}[m.tab])
+		}
+		// The cursor is kept in what shows.
+		from := max(0, min(m.cur[m.tab]-page/2, len(l.rows)-page))
+		for i := from; i < len(l.rows) && i < from+page; i++ {
+			if i == m.cur[m.tab] {
+				s.marked = len(s.lines)
+			}
+			s.lines = append(s.lines, l.rows[i])
+		}
+	}
+	for len(s.lines) < m.h-2 {
+		put(plain, "")
+	}
+	s.lines = s.lines[:max(m.h-2, 0)]
+
+	// The bottom: what the tool has to say, then what it asks, or
+	// what can be pressed.
+	if m.noteBad {
+		put(bad, m.note)
+	} else {
+		put(plain, m.note)
+	}
+	switch {
+	case m.prompt != nil:
+		shown := string(m.prompt.value)
+		if m.prompt.secret {
+			shown = strings.Repeat("*", len(m.prompt.value))
+		}
+		text := m.prompt.label + ": " + shown
+		put(head, text)
+		s.curX = min(utf8.RuneCountInString(text), max(m.w-1, 0))
+	case m.open != "":
+		put(dim, "Esc back  ↑↓ scroll  s save  r read again  l log in  1-4 lists  q quit")
+	default:
+		put(dim, "↑↓ move  Enter open  Tab next list  r read again  a add  l log in  s save  q quit")
+	}
+	return s
+}
+
+// paint writes a screen to the terminal, whole. A terminal takes that
+// faster than the eye sees, and nothing has to be kept of what was
+// there before.
+func paint(out io.Writer, s screen, w int, colours bool) {
+	codes := map[colour]string{dim: "2", good: "32", warn: "33", bad: "31", head: "1"}
+	var b bytes.Buffer
+	b.WriteString("\x1b[?25l\x1b[H")
+	for i, l := range s.lines {
+		attr := ""
+		if colours {
+			attr = codes[l.colour]
+		} else if l.colour == head {
+			attr = "1"
+		}
+		if i == s.marked {
+			attr = strings.TrimPrefix(attr+";7", ";")
+		}
+		if attr != "" {
+			fmt.Fprintf(&b, "\x1b[%sm", attr)
+		}
+		b.WriteString(fit(l.text, w))
+		b.WriteString("\x1b[0m")
+		if i < len(s.lines)-1 {
+			b.WriteString("\r\n")
+		}
+	}
+	if s.curX >= 0 {
+		fmt.Fprintf(&b, "\x1b[%d;%dH\x1b[?25h", len(s.lines), s.curX+1)
+	}
+	out.Write(b.Bytes())
+}
+
+// Log is where the log of the tool goes while the screen is up. What
+// is written to a terminal that is drawn on would tear it. The last
+// line is shown at the bottom.
+type Log struct {
+	lines chan string
+}
+
+func NewLog() *Log { return &Log{lines: make(chan string, 64)} }
+
+func (l *Log) Write(p []byte) (int, error) {
+	for _, s := range strings.Split(strings.TrimSpace(string(p)), "\n") {
+		// The time and date are of no use on one line that is
+		// replaced by the next.
+		if f := strings.SplitN(s, " ", 3); len(f) == 3 && strings.Count(f[0], "/") == 2 {
+			s = f[2]
+		}
+		select {
+		case l.lines <- s:
+		default: // nobody reads, as when the screen has been taken down
+		}
+	}
+	return len(p), nil
+}
+
+// Run shows the tool on the terminal until the user leaves. url is
+// where the server answers.
+func Run(ctx context.Context, url string, log *Log) error {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
+		return fmt.Errorf("-tui needs a terminal to draw on")
+	}
+	old, err := term.MakeRaw(fd)
+	if err != nil {
+		return err
+	}
+	// The other screen, so that what was on the terminal is there
+	// again after.
+	os.Stdout.WriteString("\x1b[?1049h\x1b[2J")
+	defer func() {
+		os.Stdout.WriteString("\x1b[?25h\x1b[?1049l")
+		term.Restore(fd, old)
+	}()
+
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	m := &model{
+		c:       &client{base: url, hc: &http.Client{Timeout: 3 * time.Minute}},
+		ctx:     ctx,
+		results: make(chan func(), 16),
+	}
+	m.w, m.h, _ = term.GetSize(fd)
+	colours := os.Getenv("NO_COLOR") == ""
+
+	pressed := make(chan key, 16)
+	go keys(os.Stdin, pressed)
+	news := make(chan struct{}, 1)
+	go m.c.events(ctx, func() {
+		select {
+		case news <- struct{}{}:
+		default:
+		}
+	})
+	// A terminal that is made larger or smaller is seen here. There
+	// is a signal for it, but not on every system.
+	size := time.NewTicker(300 * time.Millisecond)
+	defer size.Stop()
+
+	m.fetch("Reading…", "GET", "/api/topology", nil)
+	for {
+		paint(os.Stdout, m.view(), m.w, colours)
+		select {
+		case <-ctx.Done():
+			return nil
+		case k, ok := <-pressed:
+			if !ok || !m.press(k) {
+				return nil
+			}
+		case fn := <-m.results:
+			fn()
+		case <-news:
+			// Quietly. It is the tool that asks, not the user.
+			go func() {
+				var t topo
+				if m.c.call(ctx, "GET", "/api/topology", nil, &t) == nil {
+					m.results <- func() {
+						m.topo = t
+						m.settle()
+					}
+				}
+			}()
+		case s := <-log.lines:
+			if m.busy == 0 {
+				m.note, m.noteBad = s, false
+			}
+		case <-size.C:
+			if w, h, err := term.GetSize(fd); err == nil && (w != m.w || h != m.h) {
+				m.w, m.h = w, h
+				os.Stdout.WriteString("\x1b[2J")
+			}
+		}
+	}
+}
