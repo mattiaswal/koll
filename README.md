@@ -195,21 +195,44 @@ with its addresses, alarms and ports.
 
 | Key | |
 |---|---|
-| Up, Down, PgUp, PgDn, `j`, `k` | Move in a list, scroll in a device. |
+| Up, Down, PgUp, PgDn, `j`, `k` | Move the cursor. |
 | Enter | Open the device. |
-| Esc | Back to the list, or out of a question. |
+| Esc | Back to the list, out of a question, or put away what is shown. |
 | Tab, `1` to `4` | Another list. |
 | `r` | Read every device again. |
 | `a` | Add a device. |
 | `l` | Log in to the devices that need it. |
 | `s` | Save to startup, on the open device or on all, after asking. |
+| `p` | List the unused ports, and switch them off after asking. |
+| `u` | Upgrade all devices of one type, or show the upgrade that runs. |
+| `b` | Backup, written as a zip to the directory Koll was started in. |
 | `q` | Quit. |
 
-Changes show as they happen, as on the page. What is done by pointing at
-the map is not here: a new VLAN, IP addresses, unused ports, upgrade,
-backup and the console. The page is served at the same time, on a port
-of its own choosing on localhost unless `-listen` says another, so
-those can be done there. Colours are left out when `NO_COLOR` is set.
+In an open device:
+
+| Key | |
+|---|---|
+| `c` | Console on the device. |
+| `d` | Remove the device from the project, after asking. |
+| `x` | On a port: shelve its link alarm, or take it back. |
+| `i` | On a port: add an IP address. |
+| `-` | On an address: remove it. |
+
+An address change shows what it means before it is written, as on the
+page, and asks whether to save to startup. An upgrade asks for the type
+of device, the software file, which is a path on the machine Koll runs
+on, and the canary. It then shows each device as it goes. Putting that
+away with Esc does not stop the upgrade, and `u` shows it again.
+
+The console takes over the terminal until you log out of the device.
+Ctrl-] closes it from this end. It is the same session as the page
+gives, with the same login and stored host key.
+
+Changes show as they happen, as on the page. A new VLAN and a new IP
+network on a VLAN are made by pointing at the map, and are not here.
+The page is served at the same time for those, at the address in the
+top right corner: a port of its own choosing on localhost, unless
+`-listen` says another. Colours are left out when `NO_COLOR` is set.
 
 The screen is drawn with plain terminal escape sequences and not with
 the curses library, which would have to be linked in.

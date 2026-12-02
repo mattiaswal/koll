@@ -27,6 +27,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/term"
+
+	"github.com/mattiaswal/koll/internal/server"
 )
 
 // client is the server, as the page sees it.
@@ -103,66 +105,74 @@ type key struct {
 	name string
 }
 
-// keys reads the terminal and sends what is pressed.
-func keys(in io.Reader, out chan<- key) {
-	buf := make([]byte, 64)
+// input reads the terminal and sends what comes, as it comes. It is
+// made into keys where the screen is drawn, and goes as it is to a
+// device while the console is open.
+func input(in io.Reader, out chan<- []byte) {
 	for {
+		buf := make([]byte, 256)
 		n, err := in.Read(buf)
 		if err != nil {
 			close(out)
 			return
 		}
-		b := buf[:n]
-		for len(b) > 0 {
-			if b[0] == 0x1b {
-				// An arrow and its like come as one read. Escape
-				// alone is the key itself.
-				names := map[string]string{
-					"\x1b[A": "up", "\x1b[B": "down", "\x1b[C": "right", "\x1b[D": "left",
-					"\x1bOA": "up", "\x1bOB": "down", "\x1bOC": "right", "\x1bOD": "left",
-					"\x1b[5~": "pgup", "\x1b[6~": "pgdn", "\x1b[H": "home", "\x1b[F": "end",
-					"\x1b[1~": "home", "\x1b[4~": "end", "\x1bOH": "home", "\x1bOF": "end",
+		out <- buf[:n]
+	}
+}
+
+// An arrow and its like come as one read. Escape alone is the key
+// itself.
+var named = map[string]string{
+	"\x1b[A": "up", "\x1b[B": "down", "\x1b[C": "right", "\x1b[D": "left",
+	"\x1bOA": "up", "\x1bOB": "down", "\x1bOC": "right", "\x1bOD": "left",
+	"\x1b[5~": "pgup", "\x1b[6~": "pgdn", "\x1b[H": "home", "\x1b[F": "end",
+	"\x1b[1~": "home", "\x1b[4~": "end", "\x1bOH": "home", "\x1bOF": "end",
+}
+
+// parse makes keys of what was read from the terminal.
+func parse(b []byte) []key {
+	var out []key
+	for len(b) > 0 {
+		if b[0] == 0x1b {
+			found := false
+			for seq, name := range named {
+				if bytes.HasPrefix(b, []byte(seq)) {
+					out = append(out, key{name: name})
+					b, found = b[len(seq):], true
+					break
 				}
-				found := false
-				for seq, name := range names {
-					if bytes.HasPrefix(b, []byte(seq)) {
-						out <- key{name: name}
-						b, found = b[len(seq):], true
-						break
-					}
-				}
-				if !found {
-					if len(b) > 1 && (b[1] == '[' || b[1] == 'O') {
-						// A key this tool has no use for. Its
-						// rest is not characters.
-						b = nil
-						continue
-					}
-					// The key itself, with whatever was typed
-					// right after it.
-					out <- key{name: "esc"}
-					b = b[1:]
-				}
-				continue
 			}
-			r, size := utf8.DecodeRune(b)
-			b = b[size:]
-			switch r {
-			case '\r', '\n':
-				out <- key{name: "enter"}
-			case '\t':
-				out <- key{name: "tab"}
-			case 0x7f, 0x08:
-				out <- key{name: "backspace"}
-			case 0x03:
-				out <- key{name: "quit"} // Ctrl-C, which raw mode does not turn into a signal
-			default:
-				if r >= 0x20 && r != utf8.RuneError {
-					out <- key{r: r}
+			if !found {
+				if len(b) > 1 && (b[1] == '[' || b[1] == 'O') {
+					// A key this tool has no use for. Its rest is
+					// not characters.
+					return out
 				}
+				// The key itself, with whatever was typed right
+				// after it.
+				out = append(out, key{name: "esc"})
+				b = b[1:]
+			}
+			continue
+		}
+		r, size := utf8.DecodeRune(b)
+		b = b[size:]
+		switch r {
+		case '\r', '\n':
+			out = append(out, key{name: "enter"})
+		case '\t':
+			out = append(out, key{name: "tab"})
+		case 0x7f, 0x08:
+			out = append(out, key{name: "backspace"})
+		case 0x03:
+			out = append(out, key{name: "quit"}) // Ctrl-C, which raw mode does not turn into a signal
+		default:
+			if r >= 0x20 && r != utf8.RuneError {
+				out = append(out, key{r: r})
 			}
 		}
 	}
+	return out
 }
 
 // prompt is a question on the bottom line.
@@ -177,11 +187,23 @@ type model struct {
 	c   *client
 	ctx context.Context
 
-	topo   topo
-	tab    int
-	cur    [tabs]int // the row the cursor is on, per list
-	open   string    // the device that is open, empty for the lists
-	scroll int       // how far down the open device is scrolled
+	topo topo
+	tab  int
+	cur  [tabs]int // the row the cursor is on, per list
+	open string    // the device that is open, empty for the lists
+	dcur int       // the row the cursor is on in the open device
+	// dport and daddr are the port and the address of that row, to
+	// find it again when rows come and go above it.
+	dport, daddr string
+
+	// sheet is something to read that lies over the lists: a plan, how
+	// a change went, an upgrade as it goes. Nil for none.
+	sheet []line
+	// leave is called when the sheet is put away.
+	leave func()
+	// console is the device a console is asked for on. The loop that
+	// draws the screen opens it, since it takes the whole terminal.
+	console string
 
 	note    string // what the tool last had to say
 	noteBad bool
@@ -192,6 +214,16 @@ type model struct {
 	w, h int
 	// results come here from what runs beside the screen.
 	results chan func()
+}
+
+func newModel(ctx context.Context, url string) *model {
+	m := &model{
+		c:       &client{base: url, hc: &http.Client{Timeout: 3 * time.Minute}},
+		ctx:     ctx,
+		results: make(chan func(), 16),
+	}
+	m.topo.init()
+	return m
 }
 
 // do runs something that takes time beside the screen, and then fn
@@ -238,6 +270,27 @@ func (m *model) settle() {
 	for tab := range m.cur {
 		n := len(build(&m.topo, tab).rows)
 		m.cur[tab] = max(0, min(m.cur[tab], n-1))
+	}
+	// The cursor in an open device stays on the port it was on. An
+	// alarm that goes away, or an address that comes, moves the rows.
+	if m.open != "" && m.dport != "" {
+		all := detail(&m.topo, m.open)
+		found := false
+		for i, l := range all {
+			if l.port == m.dport && l.addr == m.daddr {
+				m.dcur, found = i, true
+				break
+			}
+		}
+		if !found {
+			// The address is gone. Its port is still there.
+			for i, l := range all {
+				if l.port == m.dport && l.addr == "" {
+					m.dcur, m.daddr = i, ""
+					break
+				}
+			}
+		}
 	}
 	// A tool that has just started knows the devices but not the
 	// login. Ask once without being asked, as the page does.
@@ -315,9 +368,7 @@ func (m *model) save() {
 			return
 		}
 		var r struct {
-			Results []struct {
-				Label, Error string
-			}
+			Results  []server.SaveResult
 			Topology topo
 		}
 		m.do("Saving…", func() error {
@@ -375,7 +426,17 @@ func (m *model) press(k key) bool {
 		}
 		return true
 	}
-	if k.name == "quit" || k.r == 'q' {
+	if k.name == "quit" {
+		return false
+	}
+	if m.sheet != nil {
+		// Read, and put away.
+		if k.name == "esc" || k.name == "enter" || k.name == "backspace" || k.r == 'q' {
+			m.closeSheet()
+		}
+		return true
+	}
+	if k.r == 'q' {
 		return false
 	}
 	// The same everywhere.
@@ -392,6 +453,15 @@ func (m *model) press(k key) bool {
 	case 's':
 		m.save()
 		return true
+	case 'b':
+		m.backup()
+		return true
+	case 'u':
+		m.upgrade()
+		return true
+	case 'p':
+		m.unused()
+		return true
 	}
 	// A list is picked by its number from anywhere.
 	if k.r >= '1' && k.r < '1'+tabs {
@@ -400,24 +470,42 @@ func (m *model) press(k key) bool {
 	}
 	page := m.rows()
 	if m.open != "" {
-		last := max(len(detail(&m.topo, m.open))-page, 0)
+		all := detail(&m.topo, m.open)
+		var at line
+		if m.dcur < len(all) {
+			at = all[m.dcur]
+		}
 		switch {
 		case k.name == "esc" || k.name == "left" || k.name == "backspace" || k.r == 'h':
 			m.open = ""
 		case k.name == "up" || k.r == 'k':
-			m.scroll--
+			m.dcur--
 		case k.name == "down" || k.r == 'j':
-			m.scroll++
+			m.dcur++
 		case k.name == "pgup":
-			m.scroll -= page
+			m.dcur -= page
 		case k.name == "pgdn" || k.r == ' ':
-			m.scroll += page
+			m.dcur += page
 		case k.name == "home":
-			m.scroll = 0
+			m.dcur = 0
 		case k.name == "end":
-			m.scroll = last
+			m.dcur = len(all) - 1
+		case k.r == 'c':
+			m.console = m.open
+		case k.r == 'd':
+			m.remove()
+		case k.r == 'x':
+			m.shelve(at)
+		case k.r == 'i':
+			m.address(at, false)
+		case k.r == '-':
+			m.address(at, true)
 		}
-		m.scroll = max(0, min(m.scroll, last))
+		m.dcur = max(0, min(m.dcur, len(all)-1))
+		m.dport, m.daddr = "", ""
+		if m.dcur < len(all) {
+			m.dport, m.daddr = all[m.dcur].port, all[m.dcur].addr
+		}
 		return true
 	}
 	n := len(build(&m.topo, m.tab).rows)
@@ -441,7 +529,7 @@ func (m *model) press(k key) bool {
 		*cur = n - 1
 	case k.name == "enter":
 		if rows := build(&m.topo, m.tab).rows; *cur < len(rows) && rows[*cur].id != "" {
-			m.open, m.scroll = rows[*cur].id, 0
+			m.open, m.dcur = rows[*cur].id, 0
 		}
 	}
 	if k.name != "tab" && k.name != "left" && k.name != "right" && k.r == 0 || k.r == 'j' || k.r == 'k' || k.r == ' ' {
@@ -482,10 +570,19 @@ func (m *model) view() screen {
 	put(c, sum)
 
 	page := m.rows()
-	if m.open != "" {
+	if m.sheet != nil {
+		put(dim, "")
+		for i := max(0, len(m.sheet)-page); i < len(m.sheet); i++ {
+			s.lines = append(s.lines, m.sheet[i])
+		}
+	} else if m.open != "" {
 		put(dim, "")
 		all := detail(&m.topo, m.open)
-		for i := m.scroll; i < len(all) && i < m.scroll+page; i++ {
+		from := max(0, min(m.dcur-page/2, len(all)-page))
+		for i := from; i < len(all) && i < from+page; i++ {
+			if i == m.dcur {
+				s.marked = len(s.lines)
+			}
 			s.lines = append(s.lines, all[i])
 		}
 	} else {
@@ -529,10 +626,12 @@ func (m *model) view() screen {
 		text := m.prompt.label + ": " + shown
 		put(head, text)
 		s.curX = min(utf8.RuneCountInString(text), max(m.w-1, 0))
+	case m.sheet != nil:
+		put(dim, "Esc put away")
 	case m.open != "":
-		put(dim, "Esc back  ↑↓ scroll  s save  r read again  l log in  1-4 lists  q quit")
+		put(dim, "Esc back  c console  s save  d remove  port: x shelve  i address  - remove address")
 	default:
-		put(dim, "↑↓ move  Enter open  Tab next list  r read again  a add  l log in  s save  q quit")
+		put(dim, "Enter open  r read  a add  l log in  s save  p ports  u upgrade  b backup  q quit")
 	}
 	return s
 }
@@ -614,16 +713,12 @@ func Run(ctx context.Context, url string, log *Log) error {
 
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	m := &model{
-		c:       &client{base: url, hc: &http.Client{Timeout: 3 * time.Minute}},
-		ctx:     ctx,
-		results: make(chan func(), 16),
-	}
+	m := newModel(ctx, url)
 	m.w, m.h, _ = term.GetSize(fd)
 	colours := os.Getenv("NO_COLOR") == ""
 
-	pressed := make(chan key, 16)
-	go keys(os.Stdin, pressed)
+	typed := make(chan []byte, 16)
+	go input(os.Stdin, typed)
 	news := make(chan struct{}, 1)
 	go m.c.events(ctx, func() {
 		select {
@@ -642,9 +737,20 @@ func Run(ctx context.Context, url string, log *Log) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case k, ok := <-pressed:
-			if !ok || !m.press(k) {
+		case b, ok := <-typed:
+			if !ok {
 				return nil
+			}
+			for _, k := range parse(b) {
+				if !m.press(k) {
+					return nil
+				}
+			}
+			if id := m.console; id != "" {
+				m.console = ""
+				m.runConsole(id, fd, typed)
+				m.w, m.h, _ = term.GetSize(fd)
+				os.Stdout.WriteString("\x1b[2J")
 			}
 		case fn := <-m.results:
 			fn()

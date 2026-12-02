@@ -3,8 +3,9 @@ package tui
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -69,7 +70,8 @@ func TestTheTerminalThroughTheServer(t *testing.T) {
 	web := httptest.NewServer(s)
 	t.Cleanup(web.Close)
 
-	m := &model{c: &client{base: web.URL, hc: http.DefaultClient}, ctx: context.Background(), results: make(chan func(), 16), w: 120, h: 40}
+	m := newModel(context.Background(), web.URL)
+	m.w, m.h = 120, 40
 	m.fetch("Reading…", "GET", "/api/topology", nil)
 	wait(t, m)
 	if got := text(m); !strings.Contains(got, "6 devices, 6 not logged in") || !strings.Contains(got, "Log in to 6 devices. User: admin") {
@@ -143,7 +145,8 @@ func TestFitAndScroll(t *testing.T) {
 	if got := fit("ab", 4); got != "ab  " {
 		t.Fatalf("fit: %q", got)
 	}
-	m := &model{w: 40, h: 8} // three rows for the list
+	m := newModel(context.Background(), "")
+	m.w, m.h = 40, 8 // three rows for the list
 	for i := range 10 {
 		m.topo.Nets = append(m.topo.Nets, topology.Net{Prefix: fmt.Sprintf("10.0.%d.0/24", i)})
 	}
@@ -159,5 +162,233 @@ func TestFitAndScroll(t *testing.T) {
 	m.press(key{name: "down"})
 	if s := m.view(); !strings.HasPrefix(s.lines[s.marked].text, "10.0.9.0/24") {
 		t.Fatalf("past the end: %+v", s.lines[s.marked])
+	}
+}
+
+// started gives the terminal on the demo network, logged in.
+func started(t *testing.T) (*model, *sim.Network) {
+	t.Helper()
+	n := sim.Demo()
+	n.Start()
+	t.Cleanup(n.Close)
+	proj, _ := project.Open("")
+	for _, d := range n.Devices {
+		if _, err := proj.Add(project.Device{Address: d.Address(), Username: sim.User, Password: sim.Pass}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := server.New(proj, fstest.MapFS{})
+	s.ProbeAll(t.Context())
+	web := httptest.NewServer(s)
+	t.Cleanup(web.Close)
+	m := newModel(context.Background(), web.URL)
+	m.w, m.h = 140, 50
+	m.fetch("Reading…", "GET", "/api/topology", nil)
+	wait(t, m)
+	return m, n
+}
+
+// open opens a device by its name, as Enter on its row does.
+func open(t *testing.T, m *model, name string) {
+	t.Helper()
+	for _, n := range m.topo.managed() {
+		if n.Label == name {
+			m.open, m.dcur = n.ID, 0
+			return
+		}
+	}
+	t.Fatalf("no device %s", name)
+}
+
+// on puts the cursor on the row of a port, or of an address when one
+// is given.
+func on(t *testing.T, m *model, port, addr string) {
+	t.Helper()
+	for i, l := range detail(&m.topo, m.open) {
+		if l.port == port && l.addr == addr {
+			m.dcur, m.dport, m.daddr = i, port, addr
+			return
+		}
+	}
+	t.Fatalf("no row for %s %s in:\n%s", port, addr, text(m))
+}
+
+func want(t *testing.T, m *model, what string, in ...string) {
+	t.Helper()
+	got := text(m)
+	for _, s := range in {
+		if !strings.Contains(got, s) {
+			t.Fatalf("%s: no %q in:\n%s", what, s, got)
+		}
+	}
+}
+
+func simDevice(n *sim.Network, name string) *sim.Device {
+	for _, d := range n.Devices {
+		if d.Name == name {
+			return d
+		}
+	}
+	return nil
+}
+
+// The link alarm of a port is shelved and taken back from its row.
+func TestShelveFromThePortList(t *testing.T) {
+	m, _ := started(t)
+	open(t, m, "core1")
+	on(t, m, "e3", "")
+	typed(m, "x")
+	wait(t, m)
+	want(t, m, "after shelving", "no link, shelved")
+	typed(m, "x")
+	wait(t, m)
+	if strings.Contains(text(m), "shelved") {
+		t.Fatalf("still shelved:\n%s", text(m))
+	}
+	on(t, m, "lo", "")
+	typed(m, "x")
+	want(t, m, "on the loopback", "not an Ethernet port")
+}
+
+// An address is added to a port after its plan has been read, and
+// removed again from its own row.
+func TestAddressOnAPort(t *testing.T) {
+	m, n := started(t)
+	open(t, m, "core1")
+	on(t, m, "e3", "")
+	typed(m, "i")
+	want(t, m, "the question", "Address for e3 on core1")
+	typed(m, "10.9.9.1/24\r")
+	wait(t, m)
+	want(t, m, "the plan", "Change on core1", "10.9.9.1/24", "Apply? y/n")
+	typed(m, "y\r")
+	want(t, m, "before writing", "Save to startup as well? y/n")
+	typed(m, "n\r")
+	wait(t, m)
+	want(t, m, "after adding", "Applied on core1.", "10.9.9.1/24", "set in config")
+	if simDevice(n, "core1").Saved() {
+		t.Fatal("saved to startup without a yes")
+	}
+
+	on(t, m, "e3", "10.9.9.1/24")
+	typed(m, "-")
+	wait(t, m)
+	want(t, m, "the plan to remove", "Change on core1", "Apply? y/n")
+	typed(m, "y\rn\r")
+	wait(t, m)
+	if got := text(m); strings.Contains(got, "10.9.9.1/24") {
+		t.Fatalf("the address is still there:\n%s", got)
+	}
+
+	// An address that makes no sense is turned down by the server,
+	// and nothing is asked.
+	on(t, m, "e3", "")
+	typed(m, "inot an address\r")
+	wait(t, m)
+	if m.prompt != nil || !m.noteBad {
+		t.Fatalf("a bad address was not refused:\n%s", text(m))
+	}
+}
+
+// The unused ports are listed and switched off after a yes.
+func TestDisableUnusedPorts(t *testing.T) {
+	m, n := started(t)
+	typed(m, "p")
+	wait(t, m)
+	want(t, m, "the list", "Ports that are switched on and have a link alarm", "core1", "Switch these")
+	typed(m, "y\r")
+	want(t, m, "before writing", "Save to startup as well? y/n")
+	typed(m, "n\r")
+	wait(t, m)
+	want(t, m, "the outcome", "core1: switched off")
+	if simDevice(n, "core1").Config("e3")["enabled"] != false {
+		t.Fatalf("e3 on core1: %v", simDevice(n, "core1").Config("e3"))
+	}
+	typed(m, "\x1b")
+	if m.sheet != nil {
+		t.Fatal("the outcome is not put away")
+	}
+	typed(m, "p")
+	wait(t, m)
+	want(t, m, "the second time", "There is nothing to disable")
+}
+
+// A backup is written where the tool was started, and a device is
+// taken out of the project after a yes.
+func TestBackupAndRemove(t *testing.T) {
+	m, _ := started(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	typed(m, "b")
+	wait(t, m)
+	want(t, m, "after the backup", "Backed up 6 of 6 devices to ")
+	files, _ := filepath.Glob(filepath.Join(dir, "startup-config-*.zip"))
+	if len(files) != 1 {
+		t.Fatalf("files: %v", files)
+	}
+	if st, _ := os.Stat(files[0]); st.Size() == 0 || st.Mode().Perm() != 0o600 {
+		t.Fatalf("the zip: %d bytes, mode %v", st.Size(), st.Mode())
+	}
+
+	open(t, m, "access2")
+	typed(m, "d")
+	want(t, m, "the question", "Remove access2 from the project?")
+	typed(m, "n\r")
+	if len(m.topo.managed()) != 6 || m.open == "" {
+		t.Fatal("removed on a no")
+	}
+	typed(m, "dy\r")
+	wait(t, m)
+	if len(m.topo.managed()) != 5 || m.open != "" {
+		t.Fatalf("%d devices, open %q", len(m.topo.managed()), m.open)
+	}
+}
+
+// An upgrade is started from a file on this machine and followed
+// until it is done.
+func TestUpgradeFromAFile(t *testing.T) {
+	defer server.FastUpgrades()()
+	poll := upgradePoll
+	upgradePoll = 20 * time.Millisecond
+	defer func() { upgradePoll = poll }()
+
+	m, n := started(t)
+	file := filepath.Join(t.TempDir(), "sim-2.0.pkg")
+	os.WriteFile(file, []byte("2.0\nthe rest of the bundle\n"), 0o600)
+	typed(m, "u")
+	wait(t, m)
+	want(t, m, "the first question", "Upgrade. Type of device (sim-8p): sim-8p")
+	typed(m, "\r")
+	typed(m, "/no/such/file\r")
+	want(t, m, "a file that is not there", "There is no file /no/such/file.")
+	typed(m, "u")
+	wait(t, m)
+	typed(m, "\r"+file+"\r")
+	want(t, m, "the canary", "Canary, upgraded alone first", ": access1")
+	typed(m, "\r")
+	want(t, m, "the last question", "Install sim-2.0.pkg on 6 devices of type sim-8p and restart them? y/n")
+	typed(m, "y\r")
+	wait(t, m)
+	want(t, m, "as it starts", "Upgrade of sim-8p with sim-2.0.pkg", "access1 (canary)")
+	for deadline := time.Now().Add(30 * time.Second); !strings.Contains(text(m), "The upgrade is done."); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the upgrade did not end:\n%s", text(m))
+		}
+		select {
+		case fn := <-m.results:
+			fn()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	want(t, m, "when done", "1.0 to 2.0")
+	for _, d := range n.Devices {
+		if _, v := d.Booted(); v != "2.0" {
+			t.Fatalf("%s runs %s", d.Name, v)
+		}
+	}
+	typed(m, "\x1b")
+	wait(t, m)
+	if m.sheet != nil {
+		t.Fatal("the upgrade is not put away")
 	}
 }

@@ -25,9 +25,9 @@ type addressRequest struct {
 	Confirm bool `json:"confirm"`
 }
 
-// addressPlan is what the change means, for the user to read before it
+// AddressPlan is what the change means, for the user to read before it
 // is applied.
-type addressPlan struct {
+type AddressPlan struct {
 	Label    string   `json:"label"`
 	Changes  []string `json:"changes"`
 	Warnings []string `json:"warnings,omitempty"`
@@ -47,7 +47,7 @@ func hostOf(address string) (netip.Addr, bool) {
 
 // planAddress reads the device again and works out what the request
 // means and whether it can be done. Nothing is written.
-func (s *Server) planAddress(ctx context.Context, req addressRequest) (*addressPlan, project.Device, error) {
+func (s *Server) planAddress(ctx context.Context, req addressRequest) (*AddressPlan, project.Device, error) {
 	d, ok := s.proj.Device(req.Node)
 	if !ok {
 		return nil, d, fmt.Errorf("no device %s", req.Node)
@@ -81,7 +81,7 @@ func (s *Server) planAddress(ctx context.Context, req addressRequest) (*addressP
 	if info == nil {
 		return nil, d, fmt.Errorf("the device cannot be read: %s", probes[d.ID].err)
 	}
-	p := &addressPlan{Label: labelOf(d, info), Changes: []string{}, prefix: pfx}
+	p := &AddressPlan{Label: labelOf(d, info), Changes: []string{}, prefix: pfx}
 	var bridge string
 	var configuredOn []string
 	found := false
@@ -183,7 +183,7 @@ func broadcast(p netip.Prefix) netip.Addr {
 	return netip.AddrFrom4(a)
 }
 
-func (s *Server) decodeAddress(w http.ResponseWriter, r *http.Request) (addressRequest, *addressPlan, project.Device, bool) {
+func (s *Server) decodeAddress(w http.ResponseWriter, r *http.Request) (addressRequest, *AddressPlan, project.Device, bool) {
 	var req addressRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		fail(w, http.StatusBadRequest, err.Error())

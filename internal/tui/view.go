@@ -1,21 +1,36 @@
 package tui
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/mattiaswal/koll/internal/device"
+	"github.com/mattiaswal/koll/internal/server"
 	"github.com/mattiaswal/koll/internal/topology"
 )
 
-// topo is what the server answers with: the map and what the page is
-// told besides.
+// topo is the topology as the server tells it, with what the screens
+// ask of it.
 type topo struct {
-	topology.Graph
-	Followed []string `json:"followed"`
-	Locked   []string `json:"locked"`
+	server.Topology
+}
+
+// UnmarshalJSON sees to that there is always a graph to read, also
+// before the server has answered.
+func (t *topo) UnmarshalJSON(raw []byte) error {
+	t.Topology = server.Topology{}
+	err := json.Unmarshal(raw, &t.Topology)
+	t.init()
+	return err
+}
+
+func (t *topo) init() {
+	if t.Graph == nil {
+		t.Graph = &topology.Graph{}
+	}
 }
 
 func (t *topo) node(id string) *topology.Node {
@@ -85,6 +100,12 @@ type line struct {
 	text   string
 	colour colour
 	id     string
+	// In an open device: the port the row is about, and the address
+	// when it is one of the address rows.
+	port, addr string
+	// removable is set for an address that is in the config of the
+	// device, and so can be taken out of it.
+	removable bool
 }
 
 // list is one of the lists: a heading and its rows, in columns.
@@ -272,12 +293,13 @@ func detail(t *topo, id string) []line {
 		add(plain, "")
 		add(head, "%s", name)
 	}
-	block := func(heads []string, cells [][]string, colours []colour) {
+	block := func(heads []string, cells [][]string, colours []colour) int {
 		h, text := table(heads, cells)
 		add(dim, "%s", h)
 		for i, s := range text {
 			add(colours[i], "%s", s)
 		}
+		return len(out) - len(text)
 	}
 
 	add(head, "%s", n.Label)
@@ -327,6 +349,36 @@ func detail(t *topo, id string) []line {
 		block([]string{"Severity", "Alarm", "Since"}, cells, colours)
 	}
 
+	// Loopback and link-local addresses say nothing, and cannot be
+	// changed from here.
+	var cells [][]string
+	var colours []colour
+	var rows []line
+	for _, p := range i.Interfaces {
+		for _, a := range p.Addresses {
+			if p.Type == "loopback" || strings.HasPrefix(a, "fe80:") {
+				continue
+			}
+			set := false
+			for _, c := range p.Configured {
+				set = set || c == a
+			}
+			from := "from the device itself or DHCP"
+			if set {
+				from = "set in config"
+			}
+			cells, colours = append(cells, []string{p.Name, a, from}), append(colours, plain)
+			rows = append(rows, line{port: p.Name, addr: a, removable: set})
+		}
+	}
+	if len(cells) > 0 {
+		section("IP addresses")
+		at := block([]string{"Port", "Address", ""}, cells, colours)
+		for n, r := range rows {
+			out[at+n].port, out[at+n].addr, out[at+n].removable = r.port, r.addr, r.removable
+		}
+	}
+
 	// Who is at the other end of each port, from the links.
 	peer := map[string]string{}
 	for _, k := range t.Links {
@@ -338,8 +390,7 @@ func detail(t *topo, id string) []line {
 		}
 	}
 	section("Ports")
-	var cells [][]string
-	var colours []colour
+	cells, colours = nil, nil
 	for _, p := range i.Interfaces {
 		link, c := "no link", dim
 		switch {
@@ -367,7 +418,10 @@ func detail(t *topo, id string) []line {
 		cells = append(cells, []string{p.Name, p.Type, link, p.Bridge, strings.Join(v, " "), peer[p.Name], strings.Join(p.Addresses, " ")})
 		colours = append(colours, c)
 	}
-	block([]string{"Port", "Type", "Link", "Bridge", "VLANs", "Connected to", "Addresses"}, cells, colours)
+	at := block([]string{"Port", "Type", "Link", "Bridge", "VLANs", "Connected to", "Addresses"}, cells, colours)
+	for n, p := range i.Interfaces {
+		out[at+n].port = p.Name
+	}
 	return out
 }
 

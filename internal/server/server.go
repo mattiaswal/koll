@@ -259,7 +259,11 @@ func (s *Server) Spread(ctx context.Context, from project.Device) {
 	}
 }
 
-type topologyReply struct {
+// Topology is what a UI is told about the network: the map, and how
+// the tool stands to each device. The page and the terminal both read
+// it, as they do the other answers that have a type of their own
+// here, so that there is one place that says what is in them.
+type Topology struct {
 	*topology.Graph
 	Layout map[string]project.Pos `json:"layout"`
 	// Followed is the devices that have a notification stream open,
@@ -272,7 +276,7 @@ type topologyReply struct {
 	Locked []string `json:"locked"`
 }
 
-func (s *Server) topology() topologyReply {
+func (s *Server) topology() Topology {
 	var devs []topology.Device
 	locked := []string{}
 	s.mu.Lock()
@@ -291,7 +295,7 @@ func (s *Server) topology() topologyReply {
 	}
 	s.feed.mu.Unlock()
 	slices.Sort(followed)
-	return topologyReply{topology.Build(devs), s.proj.Layout(), followed, locked}
+	return Topology{topology.Build(devs), s.proj.Layout(), followed, locked}
 }
 
 func (s *Server) getTopology(w http.ResponseWriter, r *http.Request) {

@@ -52,7 +52,8 @@ func unusedPorts(info *device.Info) []string {
 	return out
 }
 
-type portList struct {
+// PortList is the unused ports of one device.
+type PortList struct {
 	ID    string   `json:"id"`
 	Label string   `json:"label"`
 	Ports []string `json:"ports"`
@@ -60,9 +61,9 @@ type portList struct {
 
 // unused reads every device again and lists its unused ports. Nothing
 // is changed.
-func (s *Server) unused(ctx context.Context) []portList {
+func (s *Server) unused(ctx context.Context) []PortList {
 	s.ProbeAll(ctx)
-	out := []portList{}
+	out := []PortList{}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, d := range s.proj.Devices() {
@@ -72,7 +73,7 @@ func (s *Server) unused(ctx context.Context) []portList {
 		}
 		label := labelOf(d, p.info)
 		if ports := unusedPorts(p.info); len(ports) > 0 {
-			out = append(out, portList{ID: d.ID, Label: label, Ports: ports})
+			out = append(out, PortList{ID: d.ID, Label: label, Ports: ports})
 		}
 	}
 	return out
@@ -82,7 +83,8 @@ func (s *Server) listUnusedPorts(w http.ResponseWriter, r *http.Request) {
 	reply(w, map[string]any{"devices": s.unused(r.Context())})
 }
 
-type portResult struct {
+// PortResult is how switching ports off went on one device.
+type PortResult struct {
 	ID       string   `json:"id"`
 	Label    string   `json:"label"`
 	Disabled []string `json:"disabled"`
@@ -107,7 +109,7 @@ func (s *Server) disablePorts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.unused(r.Context())
-	results := []portResult{}
+	results := []PortResult{}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	for id, asked := range req.Ports {
@@ -115,7 +117,7 @@ func (s *Server) disablePorts(w http.ResponseWriter, r *http.Request) {
 		if !ok || len(asked) == 0 {
 			continue
 		}
-		res := portResult{ID: id, Label: d.Address, Disabled: []string{}}
+		res := PortResult{ID: id, Label: d.Address, Disabled: []string{}}
 		var still []string
 		for _, l := range now {
 			if l.ID == id {
@@ -160,7 +162,7 @@ func (s *Server) disablePorts(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	wg.Wait()
-	slices.SortFunc(results, func(a, b portResult) int {
+	slices.SortFunc(results, func(a, b PortResult) int {
 		if a.Label < b.Label {
 			return -1
 		}

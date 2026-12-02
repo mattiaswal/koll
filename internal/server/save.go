@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-type saveResult struct {
+// SaveResult is how saving to startup went on one device.
+type SaveResult struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 	Error string `json:"error,omitempty"`
@@ -37,11 +38,11 @@ func (s *Server) saveConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		devs[i] = d
 	}
-	results := make([]saveResult, len(devs))
+	results := make([]SaveResult, len(devs))
 	var wg sync.WaitGroup
 	for i, d := range devs {
 		s.mu.Lock()
-		results[i] = saveResult{ID: d.ID, Label: labelOf(d, s.probes[d.ID].info)}
+		results[i] = SaveResult{ID: d.ID, Label: labelOf(d, s.probes[d.ID].info)}
 		s.mu.Unlock()
 		wg.Add(1)
 		go func() {
