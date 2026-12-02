@@ -370,7 +370,10 @@ nothing is written to any of them.
 ## Unused ports
 
 Disable unused ports reads every device again and lists the Ethernet
-ports that are switched on but have no link. Nothing is changed until
+ports that are switched on and have a link alarm. A port whose alarm is
+shelved has none and is left on, see [Alarms](#alarms). On a device
+without alarms, every port that is on without link is listed. Nothing is
+changed until
 you press the button under the list. The devices are then read once
 more, and a port where the link came up in the meantime is left alone.
 
@@ -387,10 +390,18 @@ Infix raises an alarm for every port that is switched on and has no
 link. A switch with unused ports therefore always has alarms, until
 those ports are switched off, which is what Disable unused ports is for.
 
+A port that is to stay on with nothing in it can be shelved instead,
+with the Shelve button on its row in the port table of the device. The
+port stays on, and the device puts its link alarm aside. Unshelve takes
+it back. Koll keeps these ports in a shelf named `unused-ports` in the
+config of the device, for link-down alarms only, so it is saved to
+startup like any other change.
+
 A device says when its alarms change, and they then show at once, see
 [What is current and what is not](#what-is-current-and-what-is-not).
 
-Koll does not acknowledge, close or shelve alarms.
+Koll does not acknowledge or close alarms, and shelves none but the
+link alarms of ports.
 
 ## Unsaved config
 

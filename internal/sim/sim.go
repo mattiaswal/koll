@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -35,6 +36,8 @@ type Device struct {
 	NoNMDA bool
 	// Password overrides Pass for this device.
 	Password string
+	// shelf is the alarm shelves in the config, as they were written.
+	shelf []any
 	// Alarms is alarms the device has besides the ones for ports
 	// without link, as text by severity, such as "minor": "Fan slow".
 	Alarms map[string]string
@@ -326,7 +329,7 @@ func (d *Device) oper(node string) (any, bool) {
 		var alarms []obj
 		now := d.sw.bootTime.UTC().Format("2006-01-02T15:04:05Z")
 		for _, p := range d.Ports {
-			if _, linked := d.peers[p]; linked || d.ifcfg[p]["enabled"] == false {
+			if _, linked := d.peers[p]; linked || d.ifcfg[p]["enabled"] == false || d.shelved(p) {
 				continue
 			}
 			alarms = append(alarms, obj{
@@ -498,6 +501,24 @@ func contains(list []string, s string) bool {
 	for _, x := range list {
 		if x == s {
 			return true
+		}
+	}
+	return false
+}
+
+// shelved says whether the link-down alarm of a port is shelved. As on
+// Infix, a shelf names a resource by a pattern for its name, and one
+// that names none takes them all.
+func (d *Device) shelved(port string) bool {
+	for _, s := range d.shelf {
+		res, _ := s.(obj)["resource"].([]any)
+		if len(res) == 0 {
+			return true
+		}
+		for _, r := range res {
+			if re, err := regexp.Compile("^(?:" + fmt.Sprint(r) + ")$"); err == nil && re.MatchString(port) {
+				return true
+			}
 		}
 	}
 	return false
@@ -721,12 +742,60 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	const ifPath = "/restconf/data/ietf-interfaces:interfaces"
 	running := func() obj {
+		cfg := obj{"ietf-interfaces:interfaces": obj{"interface": d.config()}}
 		if d.accepted != nil {
-			return obj{"ietf-interfaces:interfaces": obj{"interface": configOf(d.accepted)}}
+			cfg = obj{"ietf-interfaces:interfaces": obj{"interface": configOf(d.accepted)}}
 		}
-		return obj{"ietf-interfaces:interfaces": obj{"interface": d.config()}}
+		if len(d.shelf) > 0 {
+			cfg["ietf-alarms:alarms"] = obj{"control": obj{"alarm-shelving": obj{"shelf": d.shelf}}}
+		}
+		return cfg
 	}
 	w.Header().Set("Content-Type", "application/yang-data+json")
+	// One shelf, by name, in the running config. On a device without
+	// NMDA it is read from /data.
+	const shelves = "/ietf-alarms:alarms/control/alarm-shelving/shelf="
+	shelfName, isShelf := strings.CutPrefix(r.URL.Path, "/restconf/data"+shelves)
+	if !isShelf && !d.NoNMDA && r.Method == http.MethodGet {
+		shelfName, isShelf = strings.CutPrefix(r.URL.Path, "/restconf/ds/ietf-datastores:running"+shelves)
+	}
+	if isShelf {
+		at := slices.IndexFunc(d.shelf, func(s any) bool { return s.(obj)["name"] == shelfName })
+		switch r.Method {
+		case http.MethodGet:
+			if at < 0 {
+				fail(w, http.StatusNotFound, "invalid-value", "no such shelf")
+				return
+			}
+			json.NewEncoder(w).Encode(obj{"ietf-alarms:shelf": []any{d.shelf[at]}})
+			return
+		case http.MethodPut:
+			var in struct {
+				Shelf []obj `json:"ietf-alarms:shelf"`
+			}
+			if json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Shelf) != 1 || in.Shelf[0]["name"] != shelfName {
+				fail(w, http.StatusBadRequest, "invalid-value", "not that shelf")
+				return
+			}
+			if at < 0 {
+				d.shelf = append(d.shelf, in.Shelf[0])
+			} else {
+				d.shelf[at] = in.Shelf[0]
+			}
+		case http.MethodDelete:
+			if at < 0 {
+				fail(w, http.StatusNotFound, "invalid-value", "no such shelf")
+				return
+			}
+			d.shelf = slices.Delete(d.shelf, at, at+1)
+		default:
+			fail(w, http.StatusMethodNotAllowed, "operation-not-supported", "cannot do that to a shelf")
+			return
+		}
+		d.tell("/ietf-alarms:alarms/control/alarm-shelving", true)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	switch {
 	case r.Method == http.MethodPatch && r.URL.Path == ifPath:
 		if d.OnWrite != nil {

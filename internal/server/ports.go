@@ -24,16 +24,28 @@ func noLink(operStatus string) bool {
 }
 
 // unusedPorts is the Ethernet ports of a device that are switched on
-// but have no link. Bridges, VLAN interfaces, wifi and the loopback are
-// not ports in this sense, and a port that is disabled already has
-// nothing left to do.
+// and have a link-down alarm. A port whose alarm is shelved has none,
+// which is how the user says that it is to stay on, so it is left
+// alone. A device without the alarm model cannot say either, and there
+// every port that is on without link counts. Bridges, VLAN interfaces,
+// wifi and the loopback are not ports in this sense, and a port that
+// is disabled already has nothing left to do.
 func unusedPorts(info *device.Info) []string {
 	out := []string{}
 	if info == nil {
 		return out
 	}
+	alarmed := map[string]bool{}
+	for _, a := range info.Alarms {
+		if a.Type == "link-down" {
+			alarmed[a.Resource] = true
+		}
+	}
 	for _, i := range info.Interfaces {
-		if i.Type == "ethernet" && noLink(i.OperStatus) && i.AdminStatus != "down" {
+		if i.Type != "ethernet" || i.AdminStatus == "down" {
+			continue
+		}
+		if info.HasAlarms && alarmed[i.Name] || !info.HasAlarms && noLink(i.OperStatus) {
 			out = append(out, i.Name)
 		}
 	}
@@ -159,4 +171,59 @@ func (s *Server) disablePorts(w http.ResponseWriter, r *http.Request) {
 	})
 	s.ProbeAll(writing(r))
 	reply(w, map[string]any{"results": results})
+}
+
+// shelvePorts puts the link-down alarms of ports on one device aside,
+// or takes them back. The ports stay switched on.
+func (s *Server) shelvePorts(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Node   string   `json:"node"`
+		Ports  []string `json:"ports"`
+		Shelve bool     `json:"shelve"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	d, ok := s.proj.Device(req.Node)
+	if !ok {
+		fail(w, http.StatusNotFound, "no device "+req.Node)
+		return
+	}
+	s.mu.Lock()
+	info := s.probes[d.ID].info
+	s.mu.Unlock()
+	if info == nil || !info.HasAlarms {
+		fail(w, http.StatusBadRequest, "the device has no alarms to shelve")
+		return
+	}
+	for _, p := range req.Ports {
+		if !slices.ContainsFunc(info.Interfaces, func(i device.Interface) bool { return i.Name == p && i.Type == "ethernet" }) {
+			fail(w, http.StatusBadRequest, "no port "+p+" on the device")
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(writing(r), 30*time.Second)
+	defer cancel()
+	c := s.client(d)
+	// From what the device has now. The shelf may have been changed
+	// since it was read.
+	shelf, err := device.ReadShelf(ctx, c)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	for _, p := range req.Ports {
+		name := device.ShelfName(p)
+		shelf = slices.DeleteFunc(shelf, func(have string) bool { return have == name })
+		if req.Shelve {
+			shelf = append(shelf, name)
+		}
+	}
+	if err := device.WriteShelf(ctx, c, shelf); err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.probe(ctx, d)
+	reply(w, s.topology())
 }

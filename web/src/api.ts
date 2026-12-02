@@ -3,6 +3,8 @@ export interface Interface {
   type: string;
   operStatus: string;
   adminStatus?: string;
+  // The link-down alarm of the port is shelved on the device.
+  shelved?: boolean;
   mac?: string;
   bridge?: string;
   speed?: number; // Mbit/s
@@ -39,6 +41,9 @@ export interface Info {
   software?: { compatible: string; booted?: string; version?: string };
   config?: "saved" | "unsaved";
   alarms?: Alarm[];
+  // Set for a device with the alarm model, where the alarm of a port
+  // can be shelved.
+  hasAlarms?: boolean;
 }
 
 export interface Alarm {
@@ -212,6 +217,10 @@ export interface PortResult {
 // unusedPorts reads all devices again and lists their ports that are
 // switched on but have no link.
 export const unusedPorts = () => call<{ devices: PortList[] }>("POST", "/api/ports/unused", {});
+// shelvePorts puts the link-down alarms of ports on one device aside,
+// or takes them back, and returns the topology as it is after.
+export const shelvePorts = (node: string, ports: string[], shelve: boolean) =>
+  call<Topology>("POST", "/api/ports/shelve", { node, ports, shelve });
 export const disablePorts = (ports: Record<string, string[]>, save: boolean) =>
   call<{ results: PortResult[] }>("POST", "/api/ports/disable", { ports, save });
 

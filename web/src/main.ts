@@ -1261,9 +1261,9 @@ function renderUnused() {
   if (u.list) {
     const n = u.list.reduce((sum, d) => sum + d.ports.length, 0);
     if (n === 0) {
-      box.append(el("p", "Every port that is switched on has link. There is nothing to disable.", "hint"));
+      box.append(el("p", "No port that is switched on has a link alarm. There is nothing to disable.", "hint"));
     } else {
-      box.append(el("p", "These ports are switched on but have no link. A switched off port stays dark when something is plugged in, until it is enabled again on the device.", "hint"));
+      box.append(el("p", "These ports are switched on and have a link alarm. A switched off port stays dark when something is plugged in, until it is enabled again on the device. A port whose alarm is shelved is left on.", "hint"));
       const table = el("table");
       for (const d of u.list) {
         const tr = el("tr");
@@ -1681,11 +1681,27 @@ function drawPanel() {
     const table = el("table", undefined, "wide");
     const head = el("tr");
     head.append(el("th", "Port"), el("th", "Type"), el("th", "Link"), el("th", "VLANs"), el("th", "Connected to"));
+    if (i.hasAlarms) head.append(el("th", "Link alarm"));
     if (vlan) head.append(el("th"));
     table.append(head);
+    const alarmed = new Set((i.alarms ?? []).filter((a) => a.type === "link-down").map((a) => a.resource));
     for (const p of i.interfaces) {
       const tr = el("tr");
       tr.append(el("td", p.name), el("td", p.type), el("td", linkText(p), p.operStatus === "up" ? "up" : "down"), el("td", (p.vlans ?? []).map((v) => v.vid + (v.tagged ? "t" : "u")).join(" ")), el("td", peer.get(p.name) ?? ""));
+      if (i.hasAlarms) {
+        // A shelved port stays on and says nothing when it has no
+        // link. It can be taken back whether it has link or not, and
+        // shelved before the cable is pulled.
+        const td = el("td");
+        if (p.type === "ethernet") {
+          const btn = el("button", p.shelved ? "Unshelve" : "Shelve");
+          btn.title = p.shelved ? "Show the alarm again when this port has no link" : "Keep the port on, and do not alarm when it has no link";
+          btn.onclick = () => run(() => api.shelvePorts(node.id, [p.name], !p.shelved));
+          td.append(btn);
+          if (p.shelved) td.append(el("span", " shelved", "hint"));
+        }
+        tr.append(td);
+      }
       if (vlan) {
         const td = el("td");
         // Any port can be an end, also one with a neighbor, since the
@@ -1703,6 +1719,12 @@ function drawPanel() {
       table.append(tr);
     }
     panel.append(table);
+    const loud = i.interfaces.filter((p) => p.type === "ethernet" && alarmed.has(p.name)).map((p) => p.name);
+    if (i.hasAlarms && loud.length > 1) {
+      const all = el("button", `Shelve the ${loud.length} ports with a link alarm`);
+      all.onclick = () => run(() => api.shelvePorts(node.id, loud, true));
+      panel.append(all, " ");
+    }
   }
 
   const con = el("button", "Console");

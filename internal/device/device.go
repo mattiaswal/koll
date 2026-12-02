@@ -49,7 +49,7 @@ type Info struct {
 	Alarms []Alarm `json:"alarms,omitempty"`
 	// HasAlarms is set for a device with the alarm model, whether it
 	// has any alarms right now or not.
-	HasAlarms bool `json:"-"`
+	HasAlarms bool `json:"hasAlarms,omitempty"`
 }
 
 type Interface struct {
@@ -59,8 +59,11 @@ type Interface struct {
 	// AdminStatus is down for an interface that is switched off in
 	// config. Empty when the device does not say.
 	AdminStatus string `json:"adminStatus,omitempty"`
-	MAC         string `json:"mac,omitempty"`
-	Bridge      string `json:"bridge,omitempty"`
+	// Shelved is set for a port whose link-down alarm is put aside
+	// in the tool's shelf on the device.
+	Shelved bool   `json:"shelved,omitempty"`
+	MAC     string `json:"mac,omitempty"`
+	Bridge  string `json:"bridge,omitempty"`
 	// Speed is in Mbit/s, zero when the device does not say.
 	Speed  int    `json:"speed,omitempty"`
 	Duplex string `json:"duplex,omitempty"`
@@ -386,6 +389,12 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 	if mods["ietf-alarms"] {
 		info.HasAlarms = true
 		info.Alarms, _ = ReadAlarms(ctx, c)
+		if shelf, err := ReadShelf(ctx, c); err == nil {
+			for n := range info.Interfaces {
+				i := &info.Interfaces[n]
+				i.Shelved = slices.Contains(shelf, ShelfName(i.Name))
+			}
+		}
 	}
 
 	if mods["ietf-hardware"] {
