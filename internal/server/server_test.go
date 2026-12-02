@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -66,7 +68,7 @@ func TestDiscoverByNeighbors(t *testing.T) {
 		}
 	}
 
-	call(t, s, "POST", "/api/devices", map[string]string{"address": n.Devices[0].Address()}, 409)
+	call(t, s, "POST", "/api/devices", map[string]string{"address": n.Devices[0].Address(), "username": sim.User}, 409)
 	call(t, s, "PUT", "/api/layout", map[string]project.Pos{"d1": {X: 10, Y: 20}}, 204)
 	g = call(t, s, "DELETE", "/api/devices/d6", nil, 200)
 	if len(g.Nodes) != 6 || g.Layout["d1"].Y != 20 {
@@ -180,5 +182,104 @@ func TestSpreadTriesEveryAddress(t *testing.T) {
 		if node.Label == "dist2" && (!node.Managed || node.Error != "" || node.Address != n.Devices[3].Address()) {
 			t.Fatalf("dist2 added by hand: %+v", node)
 		}
+	}
+}
+
+// The project file keeps the devices and not their logins. A tool
+// that is started on it asks for the login, and one login opens every
+// device that takes it.
+func TestLoginIsAskedForAndNotStored(t *testing.T) {
+	n := sim.Demo()
+	n.Devices[3].Password = "other" // dist2
+	n.Start()
+	defer n.Close()
+
+	file := filepath.Join(t.TempDir(), "net.json")
+	proj, _ := project.Open(file)
+	for _, d := range n.Devices {
+		pass := sim.Pass
+		if d.Password != "" {
+			pass = d.Password
+		}
+		if _, err := proj.Add(project.Device{Address: d.Address(), Username: sim.User, Password: pass}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, _ := os.ReadFile(file)
+	if strings.Contains(string(raw), sim.Pass) || strings.Contains(string(raw), "other") || strings.Contains(string(raw), `"username"`) {
+		t.Fatalf("the file holds a login:\n%s", raw)
+	}
+
+	// Started again, on the same file.
+	proj, err := project.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := server.New(proj, fstest.MapFS{})
+	s.ProbeAll(t.Context())
+	type reply struct {
+		Nodes []struct {
+			ID, Label, Error string
+		}
+		Locked []string
+	}
+	var r reply
+	get := func(method, path string, body any, want int) {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, httptest.NewRequest(method, path, bytes.NewReader(raw)))
+		if rec.Code != want {
+			t.Fatalf("%s %s: status %d, want %d: %s", method, path, rec.Code, want, rec.Body)
+		}
+		r = reply{}
+		json.Unmarshal(rec.Body.Bytes(), &r)
+	}
+	get("GET", "/api/topology", nil, 200)
+	if len(r.Locked) != 6 {
+		t.Fatalf("before login: %d devices want one, want all 6", len(r.Locked))
+	}
+
+	get("POST", "/api/login", map[string]string{"username": sim.User, "password": "wrong"}, 200)
+	if len(r.Locked) != 6 {
+		t.Fatalf("after a wrong login: %d devices want one, want all 6", len(r.Locked))
+	}
+	get("POST", "/api/login", map[string]string{"username": sim.User, "password": sim.Pass}, 200)
+	if len(r.Locked) != 1 {
+		t.Fatalf("after login: %v want one, want only dist2", r.Locked)
+	}
+	for _, node := range r.Nodes {
+		if (node.ID == r.Locked[0]) != (node.Error != "") {
+			t.Fatalf("%s: error %q", node.Label, node.Error)
+		}
+	}
+	// The next login is for what is left. The others keep theirs.
+	get("POST", "/api/login", map[string]string{"username": sim.User, "password": "other"}, 200)
+	if len(r.Locked) != 0 {
+		t.Fatalf("after the second login: %v still want one", r.Locked)
+	}
+	get("POST", "/api/refresh", nil, 200)
+	for _, node := range r.Nodes {
+		if node.Error != "" {
+			t.Fatalf("%s: %s", node.Label, node.Error)
+		}
+	}
+	get("POST", "/api/login", map[string]string{"password": sim.Pass}, 400)
+}
+
+// A file from before, with logins in it, is written again without.
+func TestLoginsAreTakenOutOfAnOldFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "net.json")
+	os.WriteFile(file, []byte(`{"nextId":2,"devices":[{"id":"d1","address":"192.0.2.1","username":"admin","password":"secret"}]}`), 0o600)
+	proj, err := project.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(file)
+	if strings.Contains(string(raw), "secret") || strings.Contains(string(raw), "admin") {
+		t.Fatalf("still there:\n%s", raw)
+	}
+	if d := proj.Devices(); len(d) != 1 || d[0].Address != "192.0.2.1" || d[0].Password != "" {
+		t.Fatalf("devices: %+v", d)
 	}
 }

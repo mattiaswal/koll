@@ -68,6 +68,10 @@ func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 		ws.Close(websocket.StatusNormalClosure, "")
 	}
 
+	if d.Username == "" {
+		quit("Not logged in to this device.")
+		return
+	}
 	addr := s.SSHAddr(d.Address)
 	client, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
 		User: d.Username,

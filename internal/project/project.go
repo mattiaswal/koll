@@ -11,12 +11,13 @@ import (
 )
 
 type Device struct {
-	ID       string `json:"id"`
-	Address  string `json:"address"`
-	Username string `json:"username"`
-	// Password is stored in clear text. The file is written with mode
-	// 0600.
-	Password  string `json:"password"`
+	ID      string `json:"id"`
+	Address string `json:"address"`
+	// Username and Password are what the user logged in with. They
+	// are kept in memory for as long as the tool runs and are never
+	// written to the file.
+	Username  string `json:"-"`
+	Password  string `json:"-"`
 	VerifyTLS bool   `json:"verifyTls,omitempty"`
 	// SSHHostKey is the device's SSH host key as first seen by the
 	// console, in authorized_keys format.
@@ -56,6 +57,17 @@ func Open(path string) (*Project, error) {
 	}
 	if err := json.Unmarshal(raw, &p.data); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	// A file from before logins were asked for holds them. Write it
+	// again without.
+	var old struct {
+		Devices []map[string]json.RawMessage `json:"devices"`
+	}
+	json.Unmarshal(raw, &old)
+	for _, d := range old.Devices {
+		if d["username"] != nil || d["password"] != nil {
+			return p, p.save()
+		}
 	}
 	return p, nil
 }
@@ -105,6 +117,17 @@ func (p *Project) Add(d Device) (Device, error) {
 	p.data.NextID++
 	p.data.Devices = append(p.data.Devices, d)
 	return d, p.save()
+}
+
+// SetLogin gives a device the login to use from now on.
+func (p *Project) SetLogin(id, username, password string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range p.data.Devices {
+		if p.data.Devices[i].ID == id {
+			p.data.Devices[i].Username, p.data.Devices[i].Password = username, password
+		}
+	}
 }
 
 // SetSSHHostKey records the SSH host key of a device.

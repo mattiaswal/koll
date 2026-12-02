@@ -95,6 +95,13 @@ reports, and on theirs, so one device usually brings in the whole
 network. A neighbor that does not accept the login is drawn dashed and
 can be added with its own.
 
+The next time Koll is started it knows the devices but not the login,
+and asks for it. One login is tried on all the devices. Those that do
+not take it are asked for again, so a network with two logins takes two
+rounds. Later puts the window away, and the Log in button in the top
+bar brings it back. A device whose password has been changed is asked
+for the same way.
+
 A device with several addresses advertises one of them over LLDP, and it
 can be one there is no route to from where Koll runs. So Koll tries
 every address a neighbor may have: all it advertises, and the ones the
@@ -130,8 +137,9 @@ several, and start Koll with the one you want.
 
 ### Before you put it on a network
 
-There is no login. Anyone who can open the UI can configure the devices
-and get a shell on them, so keep it on localhost. Requests from other
+The UI has no login of its own. Once the devices are logged in to,
+anyone who can open the UI can configure them and get a shell on them,
+so keep it on localhost. Requests from other
 web sites are refused.
 
 The UI answers when it is opened by IP address or as `localhost`. Under
@@ -139,8 +147,12 @@ any other name it refuses, unless the name is given with `-host`. This
 stops a web site from pointing its own name at your machine and reaching
 the UI through your browser that way.
 
-The project file holds the device passwords in clear text. It is written
-with mode 0600.
+The project file holds the addresses of the devices and where they are
+on the map. It does not hold their users or passwords. Those are asked
+for in a login window when Koll has been started, and are kept in
+memory until it is stopped. A project file from an older version has
+them in clear text, and is written again without them the first time
+it is opened.
 
 Device certificates are not verified, since they are usually self
 signed. The SSH host key of a device is stored the first time the
@@ -480,7 +492,7 @@ Things to know:
 
 Select a device and press Console to get a terminal on it under the map.
 Koll logs in over SSH on port 22 with the user and password the
-device was added with. One console is open at a time.
+device was logged in to with. One console is open at a time.
 
 ![A console on a device, open under the map](doc/console.png)
 

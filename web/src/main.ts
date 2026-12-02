@@ -9,7 +9,7 @@ import * as api from "./api";
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-let topo: api.Topology = { nodes: [], links: [], nets: [], layout: {}, followed: [] };
+let topo: api.Topology = { nodes: [], links: [], nets: [], layout: {}, followed: [], locked: [] };
 let selectedNet: string | null = null;
 
 // Alarms come worst first from the server.
@@ -313,6 +313,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyStyle
 // Only a map with no positions at all is laid out automatically.
 function render(t: api.Topology) {
   topo = t;
+  askLogin();
   // The map may have been sized before the stylesheet was applied.
   cy.resize();
   const pos = new Map<string, api.Pos>();
@@ -1654,6 +1655,11 @@ function drawPanel() {
     panel.append(form);
   }
   if (node.error) panel.append(el("p", node.error, "error"));
+  if (topo.locked.includes(node.id)) {
+    const btn = el("button", "Log in");
+    btn.onclick = () => openLogin();
+    panel.append(btn);
+  }
   if (i?.alarms?.length) {
     panel.append(el("h3", `Alarms (${i.alarms.length})`));
     const table = el("table");
@@ -1743,11 +1749,11 @@ const unsavedNodes = () => topo.nodes.filter((n) => n.info?.config === "unsaved"
 // restart.
 function showStatus(note?: string) {
   const s = $("#status");
-  const bad = topo.nodes.filter((n) => n.error).length;
+  const bad = topo.nodes.filter((n) => n.error && !topo.locked.includes(n.id)).length;
   const managed = topo.nodes.filter((n) => n.managed).length;
   const unsaved = unsavedNodes().length;
   s.className = "";
-  s.textContent = (note ? note + " " : "") + `${managed} devices` + (bad ? `, ${bad} unreachable` : "");
+  s.textContent = (note ? note + " " : "") + `${managed} devices` + (topo.locked.length ? `, ${topo.locked.length} not logged in` : "") + (bad ? `, ${bad} unreachable` : "");
   if (unsaved) s.append(el("span", `, ${unsaved} with config not saved to startup`, "warn"));
   const alarmed = alarmNodes();
   if (alarmed.length) s.append(el("span", `, ${alarmed.length} with alarms`, alarmed.some((n) => severe(n.info!.alarms![0].severity)) ? "error" : "warn"));
@@ -1823,6 +1829,58 @@ $<HTMLFormElement>("#add").addEventListener("submit", (e) => {
     }),
   ).then(() => (form.elements.namedItem("address") as HTMLInputElement).value = "");
 });
+// Logins are not kept anywhere but in the running server, so a server
+// that has just been started has none. The window asks for one and it
+// is tried on every device that needs it. It comes up by itself until
+// the user has said Later, after that from the button in the top bar.
+let loginLater = false;
+function lockedLabels() {
+  return topo.nodes.filter((n) => topo.locked.includes(n.id)).map((n) => n.label);
+}
+function askLogin() {
+  const box = $<HTMLDialogElement>("#login-box");
+  const names = lockedLabels();
+  const btn = $<HTMLButtonElement>("#login");
+  btn.hidden = names.length === 0;
+  btn.textContent = `Log in (${names.length})`;
+  if (names.length === 0) {
+    loginLater = false;
+    if (box.open) box.close();
+    return;
+  }
+  // Right after a start it is all of them, and their names say nothing.
+  const all = names.length === topo.nodes.filter((n) => n.managed).length;
+  $("#login-what").textContent =
+    (names.length === 1 ? `${names[0]} needs a login.` : all ? `The ${names.length} devices need a login.` : `${names.length} devices need a login: ${names.join(", ")}.`) +
+    (names.length === 1 ? " It" : " It is tried on all of them, and") + " is kept until Koll is stopped.";
+  if (!box.open && !loginLater) openLogin();
+}
+function openLogin() {
+  const box = $<HTMLDialogElement>("#login-box");
+  $("#login-error").textContent = "";
+  if (!box.open) box.showModal();
+  $<HTMLInputElement>("#login-form input[name=password]").focus();
+}
+$("#login").addEventListener("click", openLogin);
+$("#login-later").addEventListener("click", () => $<HTMLDialogElement>("#login-box").close());
+// Also when it is closed with Escape.
+$("#login-box").addEventListener("close", () => (loginLater = topo.locked.length > 0));
+$<HTMLFormElement>("#login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target as HTMLFormElement;
+  const f = new FormData(form);
+  const pass = form.elements.namedItem("password") as HTMLInputElement;
+  const before = topo.locked.length;
+  const failed = $("#login-error");
+  failed.textContent = "";
+  let error: unknown;
+  await run(() => api.login(String(f.get("username")), String(f.get("password"))).catch((err) => { error = err; throw err; }));
+  pass.value = "";
+  if (error) failed.textContent = error instanceof Error ? error.message : String(error);
+  else if (topo.locked.length === before) failed.textContent = before === 1 ? "The device did not take that login." : "No device took that login.";
+  else if (topo.locked.length) failed.textContent = `Not taken by ${lockedLabels().join(", ")}. Try another login for ${topo.locked.length === 1 ? "it" : "them"}.`;
+});
+
 $("#refresh").addEventListener("click", () => run(api.refresh));
 $("#arrange").addEventListener("click", arrange);
 $<HTMLButtonElement>("#backup").addEventListener("click", async (e) => {

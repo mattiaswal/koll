@@ -152,6 +152,19 @@ tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
 .sev-warning { color: var(--sev-warning); }
 .sev-indeterminate { color: var(--sev-indeterminate); }
 .hint { color: var(--muted); }
+dialog {
+  width: 420px; max-width: calc(100vw - 32px); padding: 16px 18px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+}
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+dialog form { display: block; }
+dialog h2 { font-size: 15px; margin: 0 0 8px; }
+dialog p { margin: 0 0 10px; overflow-wrap: anywhere; }
+dialog .row { display: flex; gap: 6px; margin-bottom: 10px; }
+dialog .row:last-child { margin-bottom: 0; }
+dialog .row input { flex: 1; min-width: 0; }
+dialog .error { color: var(--bad); }
+dialog .error:empty { display: none; }
 .warn { color: var(--warn); overflow-wrap: anywhere; }
 td button { padding: 1px 7px; }
 .up { color: var(--ok); }

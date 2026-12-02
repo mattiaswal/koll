@@ -128,6 +128,9 @@ export interface Topology {
   layout: Record<string, Pos>;
   // The devices that tell about changes as they happen.
   followed: string[];
+  // The devices that need a login, since they have none or refused
+  // the one they have.
+  locked: string[];
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -257,6 +260,10 @@ export async function backup() {
 export const refresh = () => call<Topology>("POST", "/api/refresh");
 export const removeDevice = (id: string) => call<Topology>("DELETE", `/api/devices/${encodeURIComponent(id)}`);
 export const saveLayout = (pos: Record<string, Pos>) => call<void>("PUT", "/api/layout", pos);
+
+// login tries a user and password on every device that needs a login.
+// Those that refuse are still in locked in the answer.
+export const login = (username: string, password: string) => call<Topology>("POST", "/api/login", { username, password });
 
 export const addDevice = (d: { address: string; username?: string; password?: string; like?: string }) =>
   call<Topology>("POST", "/api/devices", d);

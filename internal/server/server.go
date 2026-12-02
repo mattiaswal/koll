@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -25,6 +26,8 @@ import (
 type probe struct {
 	info *device.Info
 	err  string
+	// denied is set when the device refused the login.
+	denied bool
 }
 
 type Server struct {
@@ -61,6 +64,7 @@ func New(proj *project.Project, ui fs.FS) *Server {
 	s.mux.HandleFunc("GET /api/topology", s.getTopology)
 	s.mux.HandleFunc("POST /api/refresh", s.refresh)
 	s.mux.HandleFunc("POST /api/devices", s.addDevice)
+	s.mux.HandleFunc("POST /api/login", s.login)
 	s.mux.HandleFunc("DELETE /api/devices/{id}", s.removeDevice)
 	s.mux.HandleFunc("PUT /api/layout", s.putLayout)
 	s.mux.HandleFunc("GET /api/console/{id}", s.console)
@@ -132,12 +136,17 @@ func (s *Server) ProbeAll(ctx context.Context) {
 }
 
 func read(ctx context.Context, d project.Device) probe {
+	if d.Username == "" {
+		return probe{err: "Not logged in."}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
 	info, err := device.Probe(ctx, restconf.New(d.Address, d.Username, d.Password, d.VerifyTLS))
 	if err != nil {
-		return probe{err: err.Error()}
+		var re *restconf.Error
+		denied := errors.As(err, &re) && (re.Status == http.StatusUnauthorized || re.Status == http.StatusForbidden)
+		return probe{err: err.Error(), denied: denied}
 	}
 	return probe{info: info}
 }
@@ -257,13 +266,21 @@ type topologyReply struct {
 	// and so show changes as they happen. The others are as they were
 	// when they were last read.
 	Followed []string `json:"followed"`
+	// Locked is the devices that need a login: those that have none,
+	// as all of them when the tool has just started, and those that
+	// refused the one they have.
+	Locked []string `json:"locked"`
 }
 
 func (s *Server) topology() topologyReply {
 	var devs []topology.Device
+	locked := []string{}
 	s.mu.Lock()
 	for _, d := range s.proj.Devices() {
 		p := s.probes[d.ID]
+		if d.Username == "" || p.denied {
+			locked = append(locked, d.ID)
+		}
 		devs = append(devs, topology.Device{ID: d.ID, Address: d.Address, Info: p.info, Error: p.err})
 	}
 	s.mu.Unlock()
@@ -274,7 +291,7 @@ func (s *Server) topology() topologyReply {
 	}
 	s.feed.mu.Unlock()
 	slices.Sort(followed)
-	return topologyReply{topology.Build(devs), s.proj.Layout(), followed}
+	return topologyReply{topology.Build(devs), s.proj.Layout(), followed, locked}
 }
 
 func (s *Server) getTopology(w http.ResponseWriter, r *http.Request) {
@@ -308,10 +325,18 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "address is required")
 		return
 	}
+	if req.Like == "" && d.Username == "" {
+		fail(w, http.StatusBadRequest, "user is required")
+		return
+	}
 	if req.Like != "" {
 		src, ok := s.proj.Device(req.Like)
 		if !ok {
 			fail(w, http.StatusBadRequest, "no device "+req.Like)
+			return
+		}
+		if src.Username == "" {
+			fail(w, http.StatusBadRequest, "not logged in to that device")
 			return
 		}
 		d.Username, d.Password, d.VerifyTLS = src.Username, src.Password, src.VerifyTLS
@@ -336,6 +361,62 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	s.probe(r.Context(), d)
 	s.Spread(r.Context(), d)
+	reply(w, s.topology())
+}
+
+// login tries a user and password on every device that needs a login.
+// The devices are kept in the project file but their logins are not,
+// so this is how the tool gets them each time it is started. A device
+// that refuses is left as it was, to be asked for again. One that does
+// not answer at all gets the login, there is nothing to tell that it
+// is wrong.
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Username == "" {
+		fail(w, http.StatusBadRequest, "user is required")
+		return
+	}
+	locked := s.topology().Locked
+	var opened []project.Device
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, d := range s.proj.Devices() {
+		if !slices.Contains(locked, d.ID) {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d.Username, d.Password = req.Username, req.Password
+			p := read(r.Context(), d)
+			if p.denied {
+				return
+			}
+			s.proj.SetLogin(d.ID, d.Username, d.Password)
+			s.mu.Lock()
+			s.probes[d.ID] = p
+			s.mu.Unlock()
+			if p.info != nil {
+				mu.Lock()
+				opened = append(opened, d)
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	s.changed()
+	// As when a device is added, the login is tried on the neighbors
+	// that are not managed yet.
+	for _, d := range opened {
+		s.Spread(r.Context(), d)
+	}
 	reply(w, s.topology())
 }
 

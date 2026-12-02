@@ -15,6 +15,7 @@
     <input name="password" placeholder="Password" type="password">
     <button>Add device</button>
   </form>
+  <button id="login" hidden>Log in</button>
   <button id="refresh">Refresh</button>
   <button id="arrange" title="Lay the map out again, with as few crossing links as possible">Arrange</button>
   <button id="vlan">New VLAN</button>
@@ -35,6 +36,21 @@
   <div id="grip" title="Drag to set the width of the panel"></div>
   <aside id="panel"></aside>
 </main>
+<dialog id="login-box">
+  <form id="login-form">
+    <h2>Log in to the devices</h2>
+    <p id="login-what"></p>
+    <div class="row">
+      <input name="username" placeholder="User" value="admin" required autocomplete="username">
+      <input name="password" placeholder="Password" type="password" autocomplete="current-password">
+    </div>
+    <p id="login-error" class="error"></p>
+    <div class="row">
+      <button>Log in</button>
+      <button type="button" id="login-later">Later</button>
+    </div>
+  </form>
+</dialog>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
