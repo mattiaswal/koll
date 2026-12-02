@@ -6,10 +6,14 @@ import (
 	"context"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -17,6 +21,7 @@ import (
 	"github.com/mattiaswal/koll/internal/qemu"
 	"github.com/mattiaswal/koll/internal/server"
 	"github.com/mattiaswal/koll/internal/sim"
+	"github.com/mattiaswal/koll/internal/window"
 	"github.com/mattiaswal/koll/web"
 )
 
@@ -28,10 +33,65 @@ func main() {
 	image := flag.String("qemu", "", "run against Infix virtual machines booted from this `image`, a disk image file or the images directory of a build, without a project file")
 	watch := flag.Bool("watch", true, "hold a notification stream open to each device and show changes as they happen")
 	bridge := flag.String("qemu-bridge", "virbr0", "host bridge for the management ports of the virtual machines")
+	app := flag.Bool("app", false, "run as a program on the desktop: show the UI in a window of its own, and stop when the window is closed")
+	browser := flag.String("browser", "", "the browser to show the window of -app with, of the Chromium kind. The default is the first one found")
 	flag.Parse()
+	given := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
 
 	if *fake || *image != "" {
 		*file = ""
+	}
+	// The window, when there is to be one.
+	var show func(url string) *exec.Cmd
+	said := func(url string) {}
+	if *app {
+		bin, err := window.Find(*browser)
+		if err != nil {
+			log.Fatal(err)
+		}
+		cache, err := os.UserCacheDir()
+		if err != nil {
+			log.Fatal(err)
+		}
+		cache = filepath.Join(cache, "koll")
+		if err := os.MkdirAll(cache, 0o700); err != nil {
+			log.Fatal(err)
+		}
+		show = func(url string) *exec.Cmd {
+			cmd, err := window.Open(bin, url, filepath.Join(cache, "window"))
+			if err != nil {
+				log.Fatal(err)
+			}
+			return cmd
+		}
+		say, running, err := window.Single(filepath.Join(cache, "running"))
+		if err != nil {
+			log.Fatalf("another koll seems to be running with a window, but does not say where: %v", err)
+		}
+		if running != "" {
+			// Started twice, as from the menu of the desktop. Two
+			// would write the same project file.
+			show(running).Wait()
+			return
+		}
+		said = say
+		// Nobody is in the directory a program is started from on
+		// the desktop, and nobody picks its port.
+		if !given["project"] && *file != "" {
+			dir, err := os.UserConfigDir()
+			if err != nil {
+				log.Fatal(err)
+			}
+			dir = filepath.Join(dir, "koll")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				log.Fatal(err)
+			}
+			*file = filepath.Join(dir, "network.json")
+		}
+		if !given["listen"] {
+			*listen = "127.0.0.1:0"
+		}
 	}
 	proj, err := project.Open(*file)
 	if err != nil {
@@ -43,6 +103,7 @@ func main() {
 	cleanup := func() {}
 	ctx, interrupt := context.WithCancel(context.Background())
 	ready := make(chan struct{}) // closed when cleanup has its final value
+	var win atomic.Pointer[exec.Cmd]
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
@@ -52,6 +113,10 @@ func main() {
 		interrupt()
 		<-ready
 		cleanup()
+		// A window that is still open has nothing left to show.
+		if w := win.Load(); w != nil && w.Process != nil {
+			w.Process.Kill()
+		}
 		os.Exit(0)
 	}()
 
@@ -150,8 +215,26 @@ func main() {
 		go s.Watch(context.Background())
 	}
 
-	log.Printf("serving on http://%s", *listen)
-	err = http.ListenAndServe(*listen, s)
+	l, err := net.Listen("tcp", *listen)
+	if err != nil {
+		cleanup()
+		log.Fatal(err)
+	}
+	url := "http://" + l.Addr().String()
+	log.Printf("serving on %s", url)
+	if show != nil {
+		said(url)
+		w := show(url)
+		win.Store(w)
+		go func() {
+			if err := w.Wait(); err != nil {
+				log.Printf("the window: %v", err)
+			}
+			// Leave the same way as on Ctrl-C.
+			sig <- syscall.SIGTERM
+		}()
+	}
+	err = http.Serve(l, s)
 	cleanup()
 	log.Fatal(err)
 }

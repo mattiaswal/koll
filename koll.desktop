@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Koll
+Comment=Configure a network of RESTCONF devices as one unit
+Exec=koll -app
+Icon=koll
+Terminal=false
+Categories=Network;
+StartupWMClass=koll

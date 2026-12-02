@@ -12,6 +12,7 @@
 # packaging into a staging directory.
 PREFIX  ?= /usr/local
 BINDIR  ?= $(PREFIX)/bin
+DATADIR ?= $(PREFIX)/share
 DESTDIR ?=
 
 INSTALL ?= install
@@ -32,9 +33,14 @@ koll: web/dist $(shell find . -name "*.go" -not -path "./web/node_modules/*")
 install: koll
 	$(INSTALL) -d $(DESTDIR)$(BINDIR)
 	$(INSTALL) -m 0755 koll $(DESTDIR)$(BINDIR)/koll
+	$(INSTALL) -d $(DESTDIR)$(DATADIR)/applications $(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps
+	$(INSTALL) -m 0644 koll.desktop $(DESTDIR)$(DATADIR)/applications/koll.desktop
+	$(INSTALL) -m 0644 koll.svg $(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/koll.svg
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/koll
+	rm -f $(DESTDIR)$(DATADIR)/applications/koll.desktop
+	rm -f $(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/koll.svg
 
 test: web/dist
 	go vet ./...

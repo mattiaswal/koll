@@ -72,7 +72,8 @@ In the source directory:
     make
     sudo make install
 
-That puts `koll` in `/usr/local/bin`. To install somewhere else,
+That puts `koll` in `/usr/local/bin`, and an entry for it in the menu
+of the desktop. To install somewhere else,
 set `PREFIX`. In your home directory it needs no sudo:
 
     make install PREFIX=$HOME/.local
@@ -131,9 +132,34 @@ several, and start Koll with the one you want.
 | `-host` | | Host names the UI may be opened under, with commas between. |
 | `-project` | `network.json` | The project file. |
 | `-watch` | `true` | Follow each device and show changes as they happen. |
+| `-app` | | Run as a program on the desktop, see below. |
+| `-browser` | | The browser `-app` shows its window with. |
 | `-qemu` | | Run against Infix in QEMU, see below. |
 | `-qemu-bridge` | `virbr0` | Host bridge for the virtual machines. |
 | `-sim` | | Run against built-in fake devices, see below. |
+
+### As a program on the desktop
+
+    koll -app
+
+This shows the UI in a window of its own, and Koll stops when the window
+is closed. It is what the entry in the menu of the desktop starts. The
+web server is still there behind the window, on a port of its own
+choosing on localhost.
+
+The project file is then `koll/network.json` in your config directory,
+`~/.config` on most systems, unless `-project` names another. Started a
+second time while it runs, Koll opens one more window on the one that
+runs.
+
+The window is that of an installed browser of the Chromium kind, in its
+app mode: Chromium, Chrome, Brave, Edge or Vivaldi, the first one found.
+`-browser` names another. It runs apart from the browser you use
+otherwise, with a profile of its own, and as a private window, so it
+does not offer to remember the passwords of the devices. The width of
+the panel is for the same reason not remembered between runs. Without
+such a browser, run `koll` without `-app` and open the address in any
+browser.
 
 ### Before you put it on a network
 
