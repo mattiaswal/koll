@@ -5,6 +5,13 @@
 // directly, the way Infix's own test setup does. Ports between VMs are
 // QEMU UDP sockets, which need no privileges. One extra port per VM,
 // named mgmt, sits on a host bridge so the tool can reach the VM.
+//
+// Two of the VMs also have a radio and a wifi link between them. The
+// radios are those of mac80211_hwsim, and the air is a QEMU multicast
+// socket, as in Infix's own tests, see doc/test-arch.md in Infix. Each
+// radio has a port of the same name on the socket. Infix carries what
+// the radio sends over that port, so radios on the same socket hear
+// each other.
 package qemu
 
 import (
@@ -12,7 +19,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -25,6 +34,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/mattiaswal/koll/internal/restconf"
 )
 
 const (
@@ -78,8 +89,11 @@ type link struct {
 //	access1    access2
 //	  |          |
 //	access3    access4
-//	  |
-//	access5
+//	  |          :
+//	access5 . . .:    wifi
+//
+// The two ends of the chains have a wifi link between them, access4 as
+// access point and access5 as station.
 var (
 	names = []string{"core1", "core2", "dist1", "dist2", "access1", "access2", "access3", "access4", "access5"}
 	links = []link{
@@ -96,6 +110,19 @@ var (
 )
 
 const ports = 8 // e1..e8 on every switch
+
+// The wifi link.
+const (
+	wifiAP      = "access4"
+	wifiStation = "access5"
+	wifiSSID    = "koll-backhaul"
+	wifiSecret  = "koll-backhaul-secret"
+	// The group the radios are in. The port is one after the last
+	// of the links.
+	wifiGroup = "239.255.0.1"
+)
+
+func hasRadio(name string) bool { return name == wifiAP || name == wifiStation }
 
 type VM struct {
 	Name    string
@@ -190,6 +217,16 @@ func Start(ctx context.Context, cfg Config) (*Lab, error) {
 			}
 			args = append(args, "-device", nic)
 		}
+		if hasRadio(name) {
+			// The guest makes as many radios as it is told, and
+			// pairs radio0 with the port of that name.
+			fmt.Fprintf(&mactab, "radio0\t%s\n", mac(0x90))
+			args = append(args,
+				"-fw_cfg", "name=opt/wifi,string=1",
+				"-netdev", fmt.Sprintf("socket,id=radio0,mcast=%s:%d,localaddr=127.0.0.1", wifiGroup, cfg.BasePort+2*len(links)),
+				"-device", "virtio-net-pci,netdev=radio0,mac="+mac(0x90),
+			)
+		}
 		if err := os.WriteFile(filepath.Join(dir, name+".mactab"), mactab.Bytes(), 0o600); err != nil {
 			lab.Close()
 			return nil, err
@@ -239,7 +276,96 @@ func Start(ctx context.Context, cfg Config) (*Lab, error) {
 			return nil, err
 		}
 	}
+	// The network is just as good to try the tool on without it.
+	if err := lab.wifi(ctx); err != nil {
+		log.Printf("qemu: no wifi link between %s and %s: %v", wifiAP, wifiStation, err)
+	} else {
+		log.Printf("qemu: %s and %s have a wifi link, %s", wifiAP, wifiStation, wifiSSID)
+	}
 	return lab, nil
+}
+
+// wifi sets the wifi link up, an access point on one VM and a station
+// on the other, and waits for the station to get on. The config is what
+// Infix's own wifi tests use, see test/infamy/wifi.py in Infix.
+func (l *Lab) wifi(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	type obj = map[string]any
+	config := func(vm *VM, radio, mode obj, ip string) error {
+		c := restconf.New(vm.Address, User, Pass, false)
+		steps := []struct {
+			what, path string
+			body       obj
+		}{
+			// The port that stands in for the air is a wire between
+			// the two as far as LLDP can tell, and the tool would draw
+			// it and run VLANs over it. A real radio has no such port.
+			{"LLDP on the port of the radio", "/data/ieee802-dot1ab-lldp:lldp", obj{"ieee802-dot1ab-lldp:lldp": obj{"port": []obj{{
+				"name": "radio0", "dest-mac-address": "01:80:C2:00:00:0E", "admin-status": "disabled",
+			}}}}},
+			{"the radio", "/data/ietf-hardware:hardware", obj{"ietf-hardware:hardware": obj{
+				"infix-hardware:wifi": obj{"country-code": "SE"},
+				"component": []obj{{
+					"name": "radio0", "class": "infix-hardware:wifi", "infix-hardware:wifi-radio": radio,
+				}},
+			}}},
+			{"the secret", "/data/ietf-keystore:keystore", obj{"ietf-keystore:keystore": obj{"symmetric-keys": obj{"symmetric-key": []obj{{
+				"name":                    "wifi",
+				"key-format":              "infix-crypto-types:passphrase-key-format",
+				"cleartext-symmetric-key": base64.StdEncoding.EncodeToString([]byte(wifiSecret)),
+			}}}}}},
+			{"the interface", "/data/ietf-interfaces:interfaces", obj{"ietf-interfaces:interfaces": obj{"interface": []obj{{
+				"name": "wifi0", "type": "infix-if-type:wifi", "enabled": true,
+				"infix-interfaces:wifi": mode,
+				"ietf-ip:ipv4":          obj{"address": []obj{{"ip": ip, "prefix-length": 30}}},
+			}}}}},
+		}
+		for _, st := range steps {
+			if err := c.Patch(ctx, st.path, st.body); err != nil {
+				return fmt.Errorf("%s: %s: %w", vm.Name, st.what, err)
+			}
+		}
+		return nil
+	}
+	vms := map[string]*VM{}
+	for _, vm := range l.VMs {
+		vms[vm.Name] = vm
+	}
+	ap, sta := vms[wifiAP], vms[wifiStation]
+	if err := config(ap, obj{"band": "2.4GHz", "channel": 1}, obj{"radio": "radio0", "access-point": obj{
+		"ssid": wifiSSID, "security": obj{"mode": "wpa3-personal", "secret": "wifi"},
+	}}, "10.0.99.1"); err != nil {
+		return err
+	}
+	if err := config(sta, obj{}, obj{"radio": "radio0", "station": obj{
+		"ssid": wifiSSID, "security": obj{"mode": "auto", "secret": "wifi"},
+	}}, "10.0.99.2"); err != nil {
+		return err
+	}
+	// A station says how strong its access point is only when it is
+	// on it.
+	c := restconf.New(sta.Address, User, Pass, false)
+	for {
+		// Infix answers with the whole path down to the interface, and
+		// RFC 8040 says the list entry alone. Either will do.
+		var raw json.RawMessage
+		if err := c.GetOper(ctx, "ietf-interfaces:interfaces/interface=wifi0", &raw); err == nil && strings.Contains(string(raw), `"signal-strength"`) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%s did not get on %s", sta.Name, wifiSSID)
+		case <-time.After(2 * time.Second):
+		}
+	}
+	// Saved, as the management address is.
+	for _, vm := range []*VM{ap, sta} {
+		if err := restconf.New(vm.Address, User, Pass, false).CopyDatastore(ctx, "running", "startup"); err != nil {
+			return fmt.Errorf("%s: saving: %w", vm.Name, err)
+		}
+	}
+	return nil
 }
 
 // Close stops the VMs and removes their files.

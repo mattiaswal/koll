@@ -210,7 +210,8 @@ console connects and has to be the same after that.
     INFIX_IMAGE=/path/to/infix-x86_64.qcow2 make sim
 
 This boots nine Infix virtual machines, wired as a ring of four with
-access switches chained off it, and opens Koll on them. They are up
+access switches chained off it, and opens Koll on them. The two
+switches at the ends of the chains have a wifi link between them. They are up
 in well under a minute with KVM. Ctrl-C stops them. Nothing is kept
 between runs.
 
@@ -234,6 +235,15 @@ port 21000, so nothing needs root. A factory fresh Infix has no IPv4
 address. Each machine gets its management address set and saved through
 its serial console at boot. Only one such network can run at a time.
 
+The wifi link is between simulated radios, the way Infix's own tests do
+it. It needs an image built with virtual wifi
+(`BR2_PACKAGE_FEATURE_WIFI_HWSIM`), which is on in Infix's x86_64
+defconfig. Each of the two machines gets a radio, and a port named
+`radio0` that stands in for the air: Infix carries what the radio sends
+over it, on a QEMU multicast socket. That port shows in Koll as an
+Ethernet port with link. A real device has no such port. On an image
+without virtual wifi the network starts without the link, and says so.
+
 `INFIX_IMAGE` can also be the images directory of a build. Then the
 disk image in it is used if OVMF is there. Without OVMF the machines
 boot straight from the kernel in that directory, and then they have
@@ -249,8 +259,8 @@ image.
     make fakesim
 
 This runs against ten fake switches built into Koll. It starts at
-once and needs nothing installed. It also has hosts on the access ports,
-a wifi link and a few alarms, which the QEMU network does not.
+once and needs nothing installed. It also has hosts on the access ports
+and a few more alarms, which the QEMU network does not.
 
 The fake devices only know what Koll asks them. Several bugs were
 only found on real Infix, so what works here is not proof.
