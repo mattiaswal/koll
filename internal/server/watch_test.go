@@ -8,8 +8,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
+	"github.com/mattiaswal/koll/internal/project"
 	"github.com/mattiaswal/koll/internal/restconf"
 	"github.com/mattiaswal/koll/internal/server"
 	"github.com/mattiaswal/koll/internal/sim"
@@ -190,6 +192,38 @@ func TestWatchReadsAllAfterALostChange(t *testing.T) {
 	core1.SetAlarms(map[string]string{"critical": "Fan failed"})
 	until(t, "the alarm to show", func() bool { return show(t, s, "core1").Alarm == "Fan failed" })
 	until(t, "the lost change to show", func() bool { return config(t, s, "core1") == "unsaved" })
+}
+
+// A device that was not read when the tool started, as one that was
+// not up yet, is read when its streams open.
+func TestWatchReadsADeviceThatWasNotRead(t *testing.T) {
+	n := sim.Demo()
+	n.Start()
+	t.Cleanup(n.Close)
+	proj, _ := project.Open("")
+	if _, err := proj.Add(project.Device{Address: dev(n, "core1").Address(), Username: sim.User, Password: sim.Pass}); err != nil {
+		t.Fatal(err)
+	}
+	s := server.New(proj, fstest.MapFS{})
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go s.Watch(ctx)
+	// Until it is read it is on the map under its address.
+	until(t, "core1 to be read", func() bool {
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, httptest.NewRequest("GET", "/api/topology", nil))
+		return strings.Contains(rec.Body.String(), `"label":"core1"`)
+	})
+}
+
+// A read that nobody on a page asked for is told to the pages.
+func TestAReadIsToldToThePages(t *testing.T) {
+	s, _, _ := demo(t)
+	before := s.Seq()
+	s.ProbeAll(t.Context())
+	if s.Seq() == before {
+		t.Fatal("the pages were not told")
+	}
 }
 
 // A device that refuses to open a stream, as when it has too many open

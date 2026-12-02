@@ -279,7 +279,12 @@ func (s *Server) follow(ctx context.Context, d project.Device, catchUp bool) (op
 		})
 	}()
 
-	if catchUp {
+	// A device that could not be reached when the tool started has
+	// not been read at all, and its streams begin with no change.
+	s.mu.Lock()
+	unread := s.probes[d.ID].info == nil
+	s.mu.Unlock()
+	if catchUp || unread {
 		said <- anything
 	}
 	for {
@@ -307,7 +312,6 @@ func (s *Server) follow(ctx context.Context, d project.Device, catchUp bool) (op
 		} else {
 			s.probe(ctx, d)
 		}
-		s.changed()
 	}
 }
 
@@ -377,4 +381,5 @@ func (s *Server) readAlarms(ctx context.Context, c *restconf.Client, d project.D
 		s.probes[d.ID] = p
 	}
 	s.mu.Unlock()
+	s.changed()
 }

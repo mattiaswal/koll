@@ -123,10 +123,11 @@ func (s *Server) ProbeAll(ctx context.Context) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			s.probe(ctx, d)
+			s.readInto(ctx, d)
 		}()
 	}
 	wg.Wait()
+	s.changed() // once for them all, the pages read everything anyway
 }
 
 func read(ctx context.Context, d project.Device) probe {
@@ -141,6 +142,13 @@ func read(ctx context.Context, d project.Device) probe {
 }
 
 func (s *Server) probe(ctx context.Context, d project.Device) {
+	s.readInto(ctx, d)
+	// Whoever asked for the read gets it in the answer. Other pages,
+	// and reads nobody asked for, as when the tool starts, do not.
+	s.changed()
+}
+
+func (s *Server) readInto(ctx context.Context, d project.Device) {
 	p := read(ctx, d)
 	s.mu.Lock()
 	s.probes[d.ID] = p
@@ -235,6 +243,7 @@ func (s *Server) Spread(ctx context.Context, from project.Device) {
 			s.mu.Lock()
 			s.probes[c.ID] = probes[i]
 			s.mu.Unlock()
+			s.changed()
 			queue = append(queue, c)
 		}
 	}
@@ -338,6 +347,7 @@ func (s *Server) removeDevice(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	delete(s.probes, id)
 	s.mu.Unlock()
+	s.changed()
 	reply(w, s.topology())
 }
 
