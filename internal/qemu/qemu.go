@@ -620,6 +620,11 @@ type image struct {
 // or infix-x86_64.disk, or the images directory of a build.
 func findImage(path string) (*image, error) {
 	code, vars := "/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"
+	// The disks of the VMs are made in another directory, and
+	// qemu-img takes a relative backing file as relative to them.
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
 	st, err := os.Stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("no Infix image: %w", err)

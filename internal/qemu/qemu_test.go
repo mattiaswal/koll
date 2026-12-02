@@ -36,3 +36,24 @@ func TestRootHash(t *testing.T) {
 		t.Fatal("a disk without GPT gave a root hash")
 	}
 }
+
+// An image given relative to where the tool is started is found from
+// the directory the disks of the VMs are made in, which is another.
+func TestImagePathIsMadeAbsolute(t *testing.T) {
+	if !exists("/usr/share/OVMF/OVMF_CODE_4M.fd") {
+		t.Skip("no OVMF firmware")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "infix.qcow2"), []byte("QFI\xfb"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	img, err := findImage("infix.qcow2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The temporary directory may itself be reached through a link.
+	if want, _ := filepath.Abs("infix.qcow2"); img.disk != want || !filepath.IsAbs(img.disk) {
+		t.Fatalf("disk %q, want %q", img.disk, want)
+	}
+}
