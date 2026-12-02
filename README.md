@@ -221,7 +221,7 @@ In an open device:
 An address change shows what it means before it is written, as on the
 page, and asks whether to save to startup. An upgrade asks for the type
 of device, the software file, which is a path on the machine Koll runs
-on, and the canary. It then shows each device as it goes. Putting that
+on, and the canary. Tab fills in the path as in a shell. It then shows each device as it goes. Putting that
 away with Esc does not stop the upgrade, and `u` shows it again.
 
 The console takes over the terminal until you log out of the device.

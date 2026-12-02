@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/mattiaswal/koll/internal/server"
@@ -391,10 +392,7 @@ func (m *model) upgrade() {
 				return
 			}
 			m.ask("Software file on this machine", "", false, func(path string) {
-				path = strings.TrimSpace(path)
-				if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(path, "~/") {
-					path = filepath.Join(home, path[2:])
-				}
+				path = home(strings.TrimSpace(path))
 				if st, err := os.Stat(path); err != nil || st.IsDir() {
 					m.note, m.noteBad = "There is no file "+path+".", true
 					return
@@ -413,8 +411,59 @@ func (m *model) upgrade() {
 					})
 				})
 			})
+			m.prompt.complete = completePath
 		})
 	})
+}
+
+// home writes out a path that starts in the home directory.
+func home(path string) string {
+	if dir, err := os.UserHomeDir(); err == nil && (path == "~" || strings.HasPrefix(path, "~/")) {
+		return filepath.Join(dir, path[1:])
+	}
+	return path
+}
+
+// completePath fills in a path as far as it can only be one thing, the
+// way a shell does on Tab. A directory gets its slash. When there is
+// more than one way to go on, they are given too, to choose from.
+// Files that begin with a dot are left out until a dot is typed.
+func completePath(typed string) (string, []string) {
+	dir, base := filepath.Split(typed)
+	look := home(dir)
+	if look == "" {
+		look = "."
+	}
+	entries, err := os.ReadDir(look)
+	if err != nil {
+		return typed, nil
+	}
+	var names []string
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, base) || (strings.HasPrefix(name, ".") && !strings.HasPrefix(base, ".")) {
+			continue
+		}
+		// A link to a directory is one to go into as well.
+		if st, err := os.Stat(filepath.Join(look, name)); err == nil && st.IsDir() {
+			name += "/"
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return typed, nil
+	}
+	common := names[0]
+	for _, n := range names[1:] {
+		for !strings.HasPrefix(n, common) {
+			_, size := utf8.DecodeLastRuneInString(common)
+			common = common[:len(common)-size]
+		}
+	}
+	if len(names) == 1 {
+		return dir + common, nil
+	}
+	return dir + common, names
 }
 
 func (m *model) startUpgrade(typ, path, canary string) {

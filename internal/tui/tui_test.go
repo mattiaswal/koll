@@ -392,3 +392,54 @@ func TestUpgradeFromAFile(t *testing.T) {
 		t.Fatal("the upgrade is not put away")
 	}
 }
+
+// Tab fills in the software file as far as it can only be one thing.
+func TestTabCompletesAPath(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "images", "old"), 0o700)
+	for _, f := range []string{"images/infix-x86_64.pkg", "images/infix-aarch64.pkg", "images/.hidden", "notes.txt"} {
+		os.WriteFile(filepath.Join(dir, f), nil, 0o600)
+	}
+	for _, c := range []struct {
+		typed, want string
+		among       []string
+	}{
+		{dir + "/im", dir + "/images/", nil},
+		{dir + "/images/", dir + "/images/", []string{"infix-aarch64.pkg", "infix-x86_64.pkg", "old/"}},
+		{dir + "/images/i", dir + "/images/infix-", []string{"infix-aarch64.pkg", "infix-x86_64.pkg"}},
+		{dir + "/images/infix-x", dir + "/images/infix-x86_64.pkg", nil},
+		{dir + "/images/.", dir + "/images/.hidden", nil},
+		{dir + "/nothing", dir + "/nothing", nil},
+		{"/no/such/dir/x", "/no/such/dir/x", nil},
+	} {
+		got, among := completePath(c.typed)
+		if got != c.want || strings.Join(among, " ") != strings.Join(c.among, " ") {
+			t.Errorf("%s: %q %v, want %q %v", c.typed, got, among, c.want, c.among)
+		}
+	}
+	// Relative to where the tool was started, and from home.
+	t.Chdir(dir)
+	if got, _ := completePath("no"); got != "notes.txt" {
+		t.Errorf("relative: %q", got)
+	}
+	t.Setenv("HOME", dir)
+	if got, _ := completePath("~/im"); got != "~/images/" {
+		t.Errorf("from home: %q", got)
+	}
+
+	// In the question itself.
+	m := newModel(context.Background(), "")
+	m.w, m.h = 100, 10
+	m.ask("Software file on this machine", "", false, func(string) {})
+	m.prompt.complete = completePath
+	typed(m, "~/images/i")
+	m.press(key{name: "tab"})
+	if got := text(m); !strings.Contains(got, "Software file on this machine: ~/images/infix-\n") || !strings.Contains(got, "infix-aarch64.pkg  infix-x86_64.pkg") {
+		t.Fatalf("after Tab:\n%s", got)
+	}
+	typed(m, "x")
+	m.press(key{name: "tab"})
+	if got := string(m.prompt.value); got != "~/images/infix-x86_64.pkg" {
+		t.Fatalf("after the second Tab: %q", got)
+	}
+}

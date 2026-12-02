@@ -181,6 +181,10 @@ type prompt struct {
 	value  []rune
 	secret bool
 	done   func(string)
+	// complete is set where Tab fills in what is typed. It gives what
+	// to have typed, and what there is to pick from when that is more
+	// than one thing.
+	complete func(string) (string, []string)
 }
 
 type model struct {
@@ -417,6 +421,10 @@ func (m *model) press(k key) bool {
 		case k.name == "enter":
 			m.prompt = nil
 			p.done(string(p.value))
+		case k.name == "tab" && p.complete != nil:
+			value, among := p.complete(string(p.value))
+			p.value = []rune(value)
+			m.note, m.noteBad = strings.Join(among, "  "), false
 		case k.name == "backspace":
 			if len(p.value) > 0 {
 				p.value = p.value[:len(p.value)-1]
