@@ -81,6 +81,25 @@ set `PREFIX`. In your home directory it needs no sudo:
 `make uninstall` removes it again, with the same `PREFIX`. `DESTDIR` is
 put in front of the path, for building a package.
 
+### A Debian package
+
+    make deb
+
+This builds `koll_<version>_<arch>.deb` in the source directory, for
+Debian, Ubuntu and what is made from them. It needs `dpkg-deb`, which
+is there on such a system, and installs with
+
+    sudo apt install ./koll_*.deb
+
+The version is the latest git tag, such as `v1.2`. Without a tag it is
+the date and the commit. `make deb DEB_ARCH=arm64` builds for another
+architecture, `armhf`, `i386` and `riscv64` are the others it knows. The
+maintainer is your git name and email, or `DEB_MAINTAINER`.
+
+The package has the binary, the entry in the menu of the desktop and
+its icon. It recommends Chromium, for `koll -app`, and depends on
+nothing.
+
 `go install` does not work on its own. The web UI is built with npm
 first and is not checked in, so the build has to go through `make`.
 
