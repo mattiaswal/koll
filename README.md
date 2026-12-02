@@ -244,7 +244,8 @@ such as a PC or a switch nobody has added, is a dashed box.
 
 The first time, the map is laid out with as few crossing links as
 Koll can find. After that every device stays where it is, and where
-you drag it. Arrange lays the whole map out again.
+you drag it. Arrange, in the corner of the map, lays the whole map out
+again.
 
 The side panel grows to fit what it shows and then stays that wide.
 Drag its edge to set the width yourself.
@@ -313,7 +314,8 @@ silent, since a quiet stream is normal.
 
 ## VLAN between two ends
 
-Press New VLAN and click the two ends, then give a VLAN ID.
+Pick New VLAN in the Configure menu and click the two ends, then give a
+VLAN ID.
 
 An end is either a host on the map, where Koll knows which switch
 port it is on, or a switch, where you pick the port. The path lights up
@@ -447,7 +449,7 @@ Every time the devices are read, the running config of each is compared
 with its startup config. A device where they differ would lose something
 on a restart.
 
-Save to startup in the top bar saves on every such device, after listing
+Save to startup in the Devices menu saves on every such device, after listing
 them. The button in a device's panel saves on that one. The "Save to
 startup" tick boxes on the changes Koll makes do the same right away.
 

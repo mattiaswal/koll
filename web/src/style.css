@@ -39,11 +39,37 @@
 html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); }
 
+/* The top bar: what the tool can do, in two menus, and to the right
+   the few things that are wanted all the time. What it has to say is
+   in the bar at the bottom. */
 header {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
-  padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--line);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px;
+  padding: 6px 16px; background: var(--surface); border-bottom: 1px solid var(--line);
 }
-h1 { font-size: 16px; margin: 0 8px 0 0; }
+h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
+nav { display: flex; gap: 2px; }
+header .actions { display: flex; gap: 8px; margin-left: auto; }
+.menu { position: relative; }
+.menu summary { list-style: none; cursor: pointer; padding: 5px 10px; border-radius: 6px; user-select: none; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu summary::after { content: "▾"; margin-left: 6px; color: var(--muted); }
+.menu summary:hover, .menu[open] summary { background: var(--bg); }
+.menu .items {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; width: max-content; max-width: 340px;
+  display: flex; flex-direction: column; padding: 6px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .18);
+}
+.menu .items button { text-align: left; border: 0; background: none; padding: 7px 10px; border-radius: 6px; }
+.menu .items button[hidden] { display: none; }
+.menu .items button:hover:not(:disabled) { background: var(--bg); }
+.menu .items small { display: block; color: var(--muted); font-size: 12px; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary:hover { filter: brightness(1.1); }
+button.attention { border-color: var(--warn); color: var(--warn); }
+footer {
+  padding: 4px 16px; background: var(--surface); border-top: 1px solid var(--line);
+  font-size: 13px; min-height: 27px; overflow-wrap: anywhere;
+}
 form { display: flex; flex-wrap: wrap; gap: 6px; }
 input, button {
   font: inherit; color: inherit; padding: 5px 9px;
@@ -58,7 +84,16 @@ button:disabled { opacity: .5; cursor: default; }
 
 main { flex: 1; display: flex; min-height: 0; }
 #left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#map { flex: 1; min-height: 0; }
+#mapwrap { flex: 1; min-height: 0; position: relative; }
+#map { position: absolute; inset: 0; }
+/* What is done to the map is on the map. */
+#arrange { position: absolute; top: 12px; left: 12px; z-index: 2; background: var(--surface); }
+#empty {
+  position: absolute; inset: 0; z-index: 3; margin: auto; width: 360px; max-width: calc(100% - 32px); height: max-content;
+  text-align: center; color: var(--muted);
+}
+#empty h2 { font-size: 17px; margin: 0 0 6px; color: var(--text); }
+#empty p { margin: 0 0 14px; }
 #console { height: 42%; min-height: 160px; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 #console[hidden] { display: none; }
 #console-bar {
@@ -153,16 +188,16 @@ tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
 .sev-indeterminate { color: var(--sev-indeterminate); }
 .hint { color: var(--muted); }
 dialog {
-  width: 420px; max-width: calc(100vw - 32px); padding: 16px 18px;
+  width: 380px; max-width: calc(100vw - 32px); padding: 16px 18px;
   background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
 }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog form { display: block; }
-dialog h2 { font-size: 15px; margin: 0 0 8px; }
+dialog h2 { font-size: 16px; margin: 0 0 12px; }
 dialog p { margin: 0 0 10px; overflow-wrap: anywhere; }
-dialog .row { display: flex; gap: 6px; margin-bottom: 10px; }
-dialog .row:last-child { margin-bottom: 0; }
-dialog .row input { flex: 1; min-width: 0; }
+dialog label { display: block; margin-bottom: 10px; color: var(--muted); font-size: 13px; }
+dialog label input { display: block; width: 100%; margin-top: 3px; font-size: 14px; color: var(--text); }
+dialog .row { display: flex; gap: 8px; margin-top: 14px; }
 dialog .error { color: var(--bad); }
 dialog .error:empty { display: none; }
 .warn { color: var(--warn); overflow-wrap: anywhere; }

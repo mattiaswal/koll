@@ -9,25 +9,40 @@
 <body>
 <header>
   <h1>Koll</h1>
-  <form id="add">
-    <input name="address" placeholder="Address, host[:port]" required>
-    <input name="username" placeholder="User" value="admin" required>
-    <input name="password" placeholder="Password" type="password">
-    <button>Add device</button>
-  </form>
-  <button id="login" hidden>Log in</button>
-  <button id="refresh">Refresh</button>
-  <button id="arrange" title="Lay the map out again, with as few crossing links as possible">Arrange</button>
-  <button id="vlan">New VLAN</button>
-  <button id="upgrade" title="Install new software on all devices of one type">Upgrade</button>
-  <button id="unused" title="Switch off every port that has no link, on all devices">Disable unused ports</button>
-  <button id="save" title="Save the running config to startup, on every device where they differ">Save to startup</button>
-  <button id="backup" title="Download the startup config of every device as a zip">Backup</button>
-  <span id="status"></span>
+  <nav>
+    <details class="menu">
+      <summary>Configure</summary>
+      <div class="items">
+        <button id="vlan">New VLAN<small>Between two ports, on every switch on the way</small></button>
+        <button id="unused">Disable unused ports<small>Switch off the ports that have a link alarm</small></button>
+      </div>
+    </details>
+    <details class="menu">
+      <summary>Devices</summary>
+      <div class="items">
+        <button id="save">Save to startup<small>On every device where running and startup differ</small></button>
+        <button id="upgrade">Upgrade<small>Install new software on all devices of one type</small></button>
+        <button id="backup">Backup<small>Download the startup config of every device as a zip</small></button>
+      </div>
+    </details>
+  </nav>
+  <div class="actions">
+    <button id="login" class="attention" hidden>Log in</button>
+    <button id="refresh" title="Read every device again">Refresh</button>
+    <button id="add-open" class="primary">Add device</button>
+  </div>
 </header>
 <main>
   <div id="left">
-    <div id="map"></div>
+    <div id="mapwrap">
+      <div id="map"></div>
+      <button id="arrange" title="Lay the map out again, with as few crossing links as possible">Arrange</button>
+      <div id="empty" hidden>
+        <h2>No devices yet</h2>
+        <p>Add one device by its address. Koll tries the same login on its neighbors, and on theirs, so one device usually brings in the whole network.</p>
+        <button id="empty-add" class="primary">Add device</button>
+      </div>
+    </div>
     <section id="console" hidden>
       <div id="console-bar"><span id="console-title"></span><button id="console-close">Close</button></div>
       <div id="term"></div>
@@ -36,17 +51,29 @@
   <div id="grip" title="Drag to set the width of the panel"></div>
   <aside id="panel"></aside>
 </main>
+<footer><span id="status"></span></footer>
+<dialog id="add-box">
+  <form id="add">
+    <h2>Add a device</h2>
+    <label>Address<input name="address" placeholder="host[:port]" required></label>
+    <label>User<input name="username" value="admin" required autocomplete="username"></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password"></label>
+    <p id="add-error" class="error"></p>
+    <div class="row">
+      <button class="primary">Add</button>
+      <button type="button" id="add-cancel">Cancel</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="login-box">
   <form id="login-form">
     <h2>Log in to the devices</h2>
     <p id="login-what"></p>
-    <div class="row">
-      <input name="username" placeholder="User" value="admin" required autocomplete="username">
-      <input name="password" placeholder="Password" type="password" autocomplete="current-password">
-    </div>
+    <label>User<input name="username" value="admin" required autocomplete="username"></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password"></label>
     <p id="login-error" class="error"></p>
     <div class="row">
-      <button>Log in</button>
+      <button class="primary">Log in</button>
       <button type="button" id="login-later">Later</button>
     </div>
   </form>

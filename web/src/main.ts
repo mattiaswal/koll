@@ -314,6 +314,8 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyStyle
 function render(t: api.Topology) {
   topo = t;
   askLogin();
+  $("#empty").hidden = t.nodes.length > 0;
+  $("#arrange").hidden = t.nodes.length === 0;
   // The map may have been sized before the stylesheet was applied.
   cy.resize();
   const pos = new Map<string, api.Pos>();
@@ -382,7 +384,7 @@ function render(t: api.Topology) {
   markNet();
   markPath();
   renderPanel();
-  // The counts in the top bar follow what was just read.
+  // The counts in the bar at the bottom follow what was just read.
   showStatus();
 }
 
@@ -1744,7 +1746,7 @@ function drawPanel() {
 
 const unsavedNodes = () => topo.nodes.filter((n) => n.info?.config === "unsaved");
 
-// showStatus is the summary in the top bar: how many devices, how many
+// showStatus is the summary in the bar at the bottom: how many devices, how many
 // that cannot be reached, and how many that would lose config on a
 // restart.
 function showStatus(note?: string) {
@@ -1817,18 +1819,55 @@ async function run(fn: () => Promise<api.Topology>) {
   }
 }
 
-$<HTMLFormElement>("#add").addEventListener("submit", (e) => {
+// The menus of the top bar. One is open at a time, and it closes when
+// something in it is picked, or on a click or Escape anywhere else.
+const menus = [...document.querySelectorAll<HTMLDetailsElement>("details.menu")];
+for (const m of menus) {
+  m.addEventListener("toggle", () => {
+    if (m.open) menus.forEach((o) => o !== m && (o.open = false));
+  });
+  m.querySelector(".items")!.addEventListener("click", () => (m.open = false));
+}
+document.addEventListener("click", (e) => menus.forEach((m) => !m.contains(e.target as Node) && (m.open = false)));
+document.addEventListener("keydown", (e) => e.key === "Escape" && menus.forEach((m) => (m.open = false)));
+
+function openAdd() {
+  const box = $<HTMLDialogElement>("#add-box");
+  $("#add-error").textContent = "";
+  if (!box.open) box.showModal();
+  $<HTMLInputElement>("#add input[name=address]").focus();
+}
+$("#add-open").addEventListener("click", openAdd);
+$("#empty-add").addEventListener("click", openAdd);
+$("#add-cancel").addEventListener("click", () => $<HTMLDialogElement>("#add-box").close());
+$<HTMLFormElement>("#add").addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.target as HTMLFormElement;
   const f = new FormData(form);
-  run(() =>
-    api.addDevice({
-      address: String(f.get("address")),
-      username: String(f.get("username")),
-      password: String(f.get("password")),
-    }),
-  ).then(() => (form.elements.namedItem("address") as HTMLInputElement).value = "");
+  const failed = $("#add-error");
+  failed.textContent = "";
+  let error: unknown;
+  await run(() =>
+    api
+      .addDevice({
+        address: String(f.get("address")),
+        username: String(f.get("username")),
+        password: String(f.get("password")),
+      })
+      .catch((err) => {
+        error = err;
+        throw err;
+      }),
+  );
+  if (error) {
+    failed.textContent = error instanceof Error ? error.message : String(error);
+    return;
+  }
+  (form.elements.namedItem("address") as HTMLInputElement).value = "";
+  (form.elements.namedItem("password") as HTMLInputElement).value = "";
+  $<HTMLDialogElement>("#add-box").close();
 });
+
 // Logins are not kept anywhere but in the running server, so a server
 // that has just been started has none. The window asks for one and it
 // is tried on every device that needs it. It comes up by itself until
