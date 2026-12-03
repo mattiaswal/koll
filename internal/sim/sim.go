@@ -64,6 +64,10 @@ type Device struct {
 	// LoseUpload is the piece of an upload, counted from one, that the
 	// device stores without the answer getting back.
 	LoseUpload int
+	// TooFast is how many pieces of an upload the device turns away
+	// for being asked too often, as Infix does above ten requests a
+	// second.
+	TooFast int
 	// DropUpload is the piece after which the device drops the upload,
 	// as it does when no piece has come for five minutes.
 	DropUpload int

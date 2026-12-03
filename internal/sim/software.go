@@ -138,6 +138,11 @@ func (d *Device) uploadPiece(w http.ResponseWriter, r *http.Request) {
 			Data   []byte `json:"data"`
 		} `json:"infix-system:input"`
 	}
+	if d.TooFast > 0 {
+		d.TooFast--
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
 	json.NewDecoder(r.Body).Decode(&in)
 	off, err := strconv.Atoi(in.Input.Offset)
 	if err != nil || len(in.Input.Data) == 0 || len(in.Input.Data) > 512*1024 {

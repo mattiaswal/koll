@@ -40,7 +40,23 @@ var (
 	upgradeReach       = 5 * time.Minute  // how long to keep trying a device that does not answer
 	upgradeRetryPause  = 10 * time.Second // between those tries
 	upgradePiece       = 512 * 1024       // the most a device takes of the file in one request
+	// Infix takes ten requests a second from one user, after a burst
+	// of 200, and answers 429 to the rest. A software file is some 400
+	// pieces. They are sent a little slower than that, which leaves
+	// room for the other questions the tool has for the device.
+	upgradePace = 125 * time.Millisecond
 )
+
+// pause waits for d, or less when ctx ends. It reports whether it
+// waited it out.
+func pause(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
 
 // UpgradeDevice is the progress of one device in an upgrade.
 type UpgradeDevice struct {
@@ -367,7 +383,7 @@ func readSoftware(ctx context.Context, c *restconf.Client, waiting func(try int,
 // An answer that says no is not.
 func transient(err error) bool {
 	var re *restconf.Error
-	return !errors.As(err, &re) || re.Status >= 500
+	return !errors.As(err, &re) || re.Status >= 500 || re.Status == http.StatusTooManyRequests
 }
 
 // reason is the short end of a network error, without the URL that the
@@ -499,7 +515,12 @@ func (s *Server) upload(ctx context.Context, u *Upgrade, ud *UpgradeDevice, c *r
 	buf := make([]byte, upgradePiece)
 	again := 0
 	progress := time.Now()
+	var sent time.Time
 	for off := int64(0); off < size; {
+		if !pause(ctx, upgradePace-time.Since(sent)) {
+			return ctx.Err()
+		}
+		sent = time.Now()
 		n, err := f.ReadAt(buf, off)
 		if n == 0 {
 			return err
@@ -515,8 +536,20 @@ func (s *Server) upload(ctx context.Context, u *Upgrade, ud *UpgradeDevice, c *r
 			u.set(ud, func() { ud.Percent, ud.Message = int(off*100/size), "sending the file" })
 			continue
 		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		var re *restconf.Error
 		answered := errors.As(err, &re)
+		if answered && re.Status == http.StatusTooManyRequests {
+			// Asked too fast, by this and whatever else asks the
+			// device. The piece was not taken.
+			if time.Since(progress) > upgradeReach {
+				return err
+			}
+			pause(ctx, time.Second)
+			continue
+		}
 		if answered && re.Status < 500 {
 			// A device that does not know the request answers that
 			// the request is wrong. One that knows it has no reason
@@ -544,7 +577,7 @@ func (s *Server) upload(ctx context.Context, u *Upgrade, ud *UpgradeDevice, c *r
 			continue
 		}
 		u.set(ud, func() { ud.Message = fmt.Sprintf("no contact (%s), trying again", reason(err)) })
-		time.Sleep(upgradeRetryPause)
+		pause(ctx, upgradeRetryPause)
 	}
 	return nil
 }

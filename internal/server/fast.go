@@ -14,6 +14,8 @@ func FastUpgrades() func() {
 	// A test bundle is a few bytes, and has to go in more than one
 	// piece.
 	upgradePiece = 8
+	pace := upgradePace
+	upgradePace = 0
 	// The fake devices restart in well under a second, so a boot time
 	// has to match to the second to count as the same run.
 	upgradeSettle, upgradeBootJitter = time.Second, 1500*time.Millisecond
@@ -24,6 +26,6 @@ func FastUpgrades() func() {
 		upgradePoll, upgradeStartLimit, upgradeInstallTime, upgradeBootTime, upgradeResend = poll, start, install, boot, resend
 		upgradeReach, upgradeRetryPause = reach, pause
 		upgradeSettle, upgradeBootJitter = settle, jitter
-		upgradePiece = piece
+		upgradePiece, upgradePace = piece, pace
 	}
 }

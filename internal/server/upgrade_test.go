@@ -258,3 +258,19 @@ func TestUpgradeDeviceDropsTheFile(t *testing.T) {
 		t.Errorf("access1 stored %d pieces and core1 %d, want two more: the two it dropped", got, other)
 	}
 }
+
+// A device that is asked too often turns pieces away. They are sent
+// again, it is no reason to give up.
+func TestUpgradeDeviceAskedTooFast(t *testing.T) {
+	defer server.FastUpgrades()()
+	s, n, ids := demo(t)
+	dev(n, "access1").TooFast = 2
+
+	u := runUpgrade(t, s, ids["access1"])
+	if u.State != "done" {
+		t.Fatalf("upgrade: %+v", u)
+	}
+	if got, other := dev(n, "access1").Pieces(), dev(n, "core1").Pieces(); got != other {
+		t.Errorf("access1 stored %d pieces and core1 %d, want the same", got, other)
+	}
+}
