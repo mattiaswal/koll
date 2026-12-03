@@ -58,6 +58,15 @@ type Device struct {
 	// read to the next, as on a device that works it out from its
 	// clock every time it is asked.
 	WobblyBootTime bool
+	// NoUpload makes the device one with software from before a
+	// bundle could be uploaded to it. It fetches the bundle from a URL.
+	NoUpload bool
+	// LoseUpload is the piece of an upload, counted from one, that the
+	// device stores without the answer getting back.
+	LoseUpload int
+	// DropUpload is the piece after which the device drops the upload,
+	// as it does when no piece has come for five minutes.
+	DropUpload int
 	// SlowInstall is how much longer an installation takes.
 	SlowInstall time.Duration
 	// LateBootOrder is how long after the installer is done the boot
@@ -715,19 +724,31 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/infix-system:install-bundle":
 		var in struct {
 			Input struct {
-				URL string `json:"url"`
+				URL      string `json:"url"`
+				Uploaded []any  `json:"uploaded"`
 			} `json:"infix-system:input"`
 		}
-		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Input.URL == "" {
-			fail(w, http.StatusBadRequest, "invalid-value", "url is required")
+		uploaded := json.NewDecoder(r.Body).Decode(&in) == nil && in.Input.Uploaded != nil && !d.NoUpload
+		if in.Input.URL == "" && !uploaded {
+			fail(w, http.StatusBadRequest, "invalid-value", "Input validation failed")
 			return
 		}
 		if d.sw.operation != "idle" {
 			fail(w, http.StatusConflict, "in-use", "an installation is in progress")
 			return
 		}
-		go d.install(in.Input.URL)
+		if !uploaded {
+			go d.install(nil, in.Input.URL)
+		} else if d.sw.upload == nil {
+			fail(w, http.StatusInternalServerError, "operation-failed", sysrepoFailed("No uploaded bundle, send it with upload-bundle first"))
+			return
+		} else {
+			go d.install(d.sw.upload, "")
+		}
 		w.WriteHeader(http.StatusNoContent)
+		return
+	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/infix-system:upload-bundle":
+		d.uploadPiece(w, r)
 		return
 	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/ietf-system:system-restart":
 		if d.DropRestarts > 0 {
