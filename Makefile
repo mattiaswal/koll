@@ -40,7 +40,7 @@ install: koll install-data
 install-data:
 	$(INSTALL) -d $(DESTDIR)$(DATADIR)/applications $(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps
 	$(INSTALL) -m 0644 koll.desktop $(DESTDIR)$(DATADIR)/applications/koll.desktop
-	$(INSTALL) -m 0644 koll.svg $(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/koll.svg
+	$(INSTALL) -m 0644 web/src/koll.svg $(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/koll.svg
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/koll
