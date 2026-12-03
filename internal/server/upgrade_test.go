@@ -3,6 +3,7 @@ package server_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -178,5 +179,82 @@ func TestUpgradeWithoutCanary(t *testing.T) {
 	s.ServeHTTP(rec, req)
 	if rec.Code != 400 {
 		t.Fatalf("unknown type: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The file is sent to the devices, in pieces. Nothing is fetched from
+// this machine, so it does not matter that no address of it is known.
+func TestUpgradeSendsTheFile(t *testing.T) {
+	defer server.FastUpgrades()()
+	s, n, ids := demo(t)
+	s.LocalAddr = func(string) (string, error) { return "", errors.New("not to be asked for") }
+
+	u := runUpgrade(t, s, ids["access1"])
+	if u.State != "done" {
+		t.Fatalf("upgrade: %+v", u)
+	}
+	for _, d := range n.Devices {
+		if _, v := d.Booted(); v != "2.0" || d.Pieces() < 2 {
+			t.Errorf("%s runs %s after %d pieces, want 2.0 from several", d.Name, v, d.Pieces())
+		}
+	}
+}
+
+// A device with software from before the file could be sent to it
+// fetches the file from this machine, as it always did.
+func TestUpgradeOlderSoftwareFetches(t *testing.T) {
+	defer server.FastUpgrades()()
+	s, n, ids := demo(t)
+	for _, d := range n.Devices {
+		d.NoUpload = true
+	}
+
+	u := runUpgrade(t, s, ids["access1"])
+	if u.State != "done" {
+		t.Fatalf("upgrade: %+v", u)
+	}
+	for _, d := range n.Devices {
+		if _, v := d.Booted(); v != "2.0" || d.Pieces() != 0 {
+			t.Errorf("%s runs %s after %d pieces, want 2.0 and none", d.Name, v, d.Pieces())
+		}
+	}
+}
+
+// A piece that the device stored without the answer getting back is
+// sent again, and refused, since the device is past it. The file is
+// then sent on from where the device says it is.
+func TestUpgradeAnswerToPieceLost(t *testing.T) {
+	defer server.FastUpgrades()()
+	s, n, ids := demo(t)
+	dev(n, "access1").LoseUpload = 2
+
+	u := runUpgrade(t, s, ids["access1"])
+	if u.State != "done" {
+		t.Fatalf("upgrade: %+v", u)
+	}
+	if _, v := dev(n, "access1").Booted(); v != "2.0" {
+		t.Errorf("access1 runs %s, want 2.0", v)
+	}
+	if got, other := dev(n, "access1").Pieces(), dev(n, "core1").Pieces(); got != other {
+		t.Errorf("access1 stored %d pieces and core1 %d, want the same: none is sent twice", got, other)
+	}
+}
+
+// A device that dropped the upload has to be sent the file from the
+// start.
+func TestUpgradeDeviceDropsTheFile(t *testing.T) {
+	defer server.FastUpgrades()()
+	s, n, ids := demo(t)
+	dev(n, "access1").DropUpload = 2
+
+	u := runUpgrade(t, s, ids["access1"])
+	if u.State != "done" {
+		t.Fatalf("upgrade: %+v", u)
+	}
+	if _, v := dev(n, "access1").Booted(); v != "2.0" {
+		t.Errorf("access1 runs %s, want 2.0", v)
+	}
+	if got, other := dev(n, "access1").Pieces(), dev(n, "core1").Pieces(); got != other+2 {
+		t.Errorf("access1 stored %d pieces and core1 %d, want two more: the two it dropped", got, other)
 	}
 }

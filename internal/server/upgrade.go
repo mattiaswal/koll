@@ -13,7 +13,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +39,7 @@ var (
 	upgradeTimeout     = 45 * time.Second // one request to a device during an upgrade
 	upgradeReach       = 5 * time.Minute  // how long to keep trying a device that does not answer
 	upgradeRetryPause  = 10 * time.Second // between those tries
+	upgradePiece       = 512 * 1024       // the most a device takes of the file in one request
 )
 
 // UpgradeDevice is the progress of one device in an upgrade.
@@ -268,7 +271,7 @@ func (s *Server) runUpgrade(u *Upgrade) {
 	}
 
 	// Install on all first. That does not disturb traffic, and the
-	// devices fetch the file while the network between them is whole.
+	// devices get the file while the network between them is whole.
 	u.mu.Lock()
 	u.State = "installing"
 	u.mu.Unlock()
@@ -463,8 +466,92 @@ func (s *Server) restartOrder(devs []*UpgradeDevice) [][]*UpgradeDevice {
 	return out
 }
 
-// installOn has one device fetch the file and write it to its spare
-// slot. It reports whether the device is ready to restart into it.
+// errNoUpload is for a device with software from before it could be
+// sent the file.
+var errNoUpload = errors.New("the device does not take the file in a request")
+
+// expectedOffset finds where the device wants the file to go on, in the
+// error for a piece that was out of place. There is no field for it.
+var expectedOffset = regexp.MustCompile(`Expected offset (\d+)`)
+
+// upload sends the file to a device in pieces, each in a request of its
+// own, for the device to install from. Nothing has to reach this
+// machine from the device for it, so it works through NAT and past a
+// firewall here.
+//
+// The device takes the pieces in order. A piece can have been stored
+// though no answer came, and the next one sent is then out of place.
+// The device refuses it and names the offset it expects, in the text of
+// the error, and the file is sent on from there. The device drops what
+// it has after five minutes without a piece. Then it names no offset,
+// and the file is sent again from the start.
+func (s *Server) upload(ctx context.Context, u *Upgrade, ud *UpgradeDevice, c *restconf.Client) error {
+	f, err := os.Open(u.path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	size := st.Size()
+	buf := make([]byte, upgradePiece)
+	again := 0
+	progress := time.Now()
+	for off := int64(0); off < size; {
+		n, err := f.ReadAt(buf, off)
+		if n == 0 {
+			return err
+		}
+		input := map[string]any{"infix-system:input": map[string]any{
+			"offset": strconv.FormatInt(off, 10),
+			"data":   buf[:n],
+		}}
+		err = c.RPC(ctx, "infix-system:upload-bundle", input, nil)
+		if err == nil {
+			off += int64(n)
+			progress = time.Now()
+			u.set(ud, func() { ud.Percent, ud.Message = int(off*100/size), "sending the file" })
+			continue
+		}
+		var re *restconf.Error
+		answered := errors.As(err, &re)
+		if answered && re.Status < 500 {
+			// A device that does not know the request answers that
+			// the request is wrong. One that knows it has no reason
+			// to, for the first piece.
+			if off == 0 && re.Status != http.StatusUnauthorized && re.Status != http.StatusForbidden {
+				return errNoUpload
+			}
+			return err
+		}
+		if time.Since(progress) > upgradeReach {
+			return err
+		}
+		if answered && re.Status == http.StatusInternalServerError && off > 0 {
+			if again++; again > 10 {
+				return fmt.Errorf("the device and the tool lost step %d times: %w", again, err)
+			}
+			if m := expectedOffset.FindStringSubmatch(re.Message); m != nil {
+				if want, e := strconv.ParseInt(m[1], 10, 64); e == nil && want != off && want <= size {
+					off = want
+					continue
+				}
+			}
+			off = 0
+			u.set(ud, func() { ud.Percent, ud.Message = 0, "sending the file again, the device no longer has it" })
+			continue
+		}
+		u.set(ud, func() { ud.Message = fmt.Sprintf("no contact (%s), trying again", reason(err)) })
+		time.Sleep(upgradeRetryPause)
+	}
+	return nil
+}
+
+// installOn gets the file to one device and has it write the file to
+// its spare slot. It reports whether the device is ready to restart
+// into it.
 func (s *Server) installOn(ctx context.Context, u *Upgrade, ud *UpgradeDevice) bool {
 	d := u.devs[ud.ID]
 	c := s.client(d)
@@ -483,11 +570,20 @@ func (s *Server) installOn(ctx context.Context, u *Upgrade, ud *UpgradeDevice) b
 		return failed("could not read the software state, nothing was installed: %v", err)
 	}
 	u.set(ud, func() { ud.Message = "starting" })
-	link, err := s.serve(u, d)
-	if err != nil {
-		return failed("%v", err)
+	// The file is sent to the device. One with older software cannot
+	// take it that way, and fetches it from this machine instead.
+	input := map[string]any{"infix-system:input": map[string]any{"uploaded": []any{nil}}}
+	switch err := s.upload(ctx, u, ud, c); {
+	case errors.Is(err, errNoUpload):
+		link, err := s.serve(u, d)
+		if err != nil {
+			return failed("%v", err)
+		}
+		input = map[string]any{"infix-system:input": map[string]string{"url": link}}
+	case err != nil:
+		return failed("could not send the file, nothing was installed: %v", err)
 	}
-	input := map[string]any{"infix-system:input": map[string]string{"url": link}}
+	u.set(ud, func() { ud.Percent, ud.Message = 0, "starting" })
 	for begun := time.Now(); ; {
 		err := c.RPC(ctx, "infix-system:install-bundle", input, nil)
 		if err == nil {
@@ -696,8 +792,9 @@ func sameBoot(a, b string) bool {
 	return ta.Sub(tb).Abs() <= upgradeBootJitter
 }
 
-// serve makes the uploaded file available to a device and returns the
-// URL for it. The device fetches the file itself, so the file is served
+// serve makes the uploaded file available to a device that cannot be
+// sent it, and returns the URL for it. The device fetches the file
+// itself, so the file is served
 // on the address of this machine that faces the device, on its own
 // port, under a path that cannot be guessed. The UI stays on localhost.
 func (s *Server) serve(u *Upgrade, d project.Device) (string, error) {

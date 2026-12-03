@@ -44,7 +44,8 @@ type Server struct {
 	// is the same host on port 22.
 	SSHAddr func(address string) string
 	// LocalAddr gives the address of this machine that a device can
-	// reach it on, for the device to fetch an upgrade file from.
+	// reach it on, for a device with older software to fetch an
+	// upgrade file from.
 	LocalAddr func(address string) (string, error)
 	// Origin is the map node this machine is at, for working out
 	// which devices are behind which. Empty means find it: the

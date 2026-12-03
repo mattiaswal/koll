@@ -588,10 +588,17 @@ link drops off the network now and then, so Koll keeps trying for
 five minutes and shows that it is waiting. Pick a canary with a good
 connection: while Koll waits for the canary, nothing else happens.
 
-The devices fetch the file themselves over HTTP, from this machine on
-the address that faces them, on a port opened for the upgrade and under
-a path that cannot be guessed. A firewall on this machine has to let
-them in.
+Koll sends the file to each device over RESTCONF, in pieces of 512 KiB.
+The devices do not have to reach this machine, so it works through NAT
+and with a firewall here. A device holds the file in memory until it is
+installed, and needs that much free.
+
+This takes Infix with the `upload-bundle` operation, from the
+2026-12-02 revision of `infix-system`. A device with older software
+fetches the file itself over HTTP instead, from this machine on the
+address that faces it, on a port opened for the upgrade and under a path
+that cannot be guessed. For those a firewall on this machine has to let
+the devices in.
 
 Things to know:
 
