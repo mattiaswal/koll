@@ -205,6 +205,9 @@ type model struct {
 	sheet []line
 	// leave is called when the sheet is put away.
 	leave func()
+	// cancel is set while the sheet is an upgrade that can still be
+	// cancelled, and asks for that.
+	cancel func()
 	// console is the device a console is asked for on. The loop that
 	// draws the screen opens it, since it takes the whole terminal.
 	console string
@@ -442,6 +445,9 @@ func (m *model) press(k key) bool {
 		if k.name == "esc" || k.name == "enter" || k.name == "backspace" || k.r == 'q' {
 			m.closeSheet()
 		}
+		if k.r == 'c' && m.cancel != nil {
+			m.cancel()
+		}
 		return true
 	}
 	if k.r == 'q' {
@@ -634,6 +640,8 @@ func (m *model) view() screen {
 		text := m.prompt.label + ": " + shown
 		put(head, text)
 		s.curX = min(utf8.RuneCountInString(text), max(m.w-1, 0))
+	case m.sheet != nil && m.cancel != nil:
+		put(dim, "Esc put away  c cancel the upgrade")
 	case m.sheet != nil:
 		put(dim, "Esc put away")
 	case m.open != "":

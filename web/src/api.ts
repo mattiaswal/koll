@@ -77,7 +77,7 @@ export interface UpgradeDevice {
 }
 
 export interface Upgrade {
-  state: "idle" | "canary" | "installing" | "restarting" | "done" | "failed";
+  state: "idle" | "canary" | "installing" | "restarting" | "done" | "failed" | "cancelled";
   type?: string;
   file?: string;
   error?: string;
@@ -229,6 +229,10 @@ export const disablePorts = (ports: Record<string, string[]>, save: boolean) =>
 
 
 export const getUpgrade = () => call<Upgrade>("GET", "/api/upgrade");
+
+// cancelUpgrade stops the upgrade, which it can until the devices are
+// restarted.
+export const cancelUpgrade = () => call<Upgrade>("POST", "/api/upgrade/cancel");
 
 // startUpgrade uploads the file and starts the upgrade. The form has
 // the fields type, canary and file.

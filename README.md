@@ -222,7 +222,8 @@ An address change shows what it means before it is written, as on the
 page, and asks whether to save to startup. An upgrade asks for the type
 of device, the software file, which is a path on the machine Koll runs
 on, and the canary. Tab fills in the path as in a shell. It then shows each device as it goes. Putting that
-away with Esc does not stop the upgrade, and `u` shows it again.
+away with Esc does not stop the upgrade, and `u` shows it again. `c`
+cancels it, after asking, until the devices are restarted.
 
 The console takes over the terminal until you log out of the device.
 Ctrl-] closes it from this end. It is the same session as the page
@@ -609,7 +610,13 @@ Things to know:
   version before and after for you to check.
 - One device failing does not hold back the rest. They still restart
   into the new software.
-- A running upgrade cannot be cancelled, and there is no rollback.
+- A running upgrade can be cancelled until the devices are restarted,
+  which is while the file is sent and installed. No device has then
+  changed what it runs. A device that had time to install the file gets
+  its boot order put back, so it starts the old software as before. A
+  canary that already restarted stays on the new software.
+- Once the devices are being restarted it cannot be cancelled, and
+  there is no rollback.
 
 ## Console
 

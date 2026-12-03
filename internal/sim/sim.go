@@ -778,6 +778,19 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/infix-system:upload-bundle":
 		d.uploadPiece(w, r)
 		return
+	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/infix-system:set-boot-order":
+		var in struct {
+			Input struct {
+				Order []string `json:"boot-order"`
+			} `json:"infix-system:input"`
+		}
+		if json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Input.Order) == 0 {
+			fail(w, http.StatusBadRequest, "invalid-value", "Input validation failed")
+			return
+		}
+		d.sw.bootOrder = in.Input.Order
+		w.WriteHeader(http.StatusNoContent)
+		return
 	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/ietf-system:system-restart":
 		if d.DropRestarts > 0 {
 			d.DropRestarts--

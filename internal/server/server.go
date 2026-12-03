@@ -81,6 +81,7 @@ func New(proj *project.Project, ui fs.FS) *Server {
 	s.mux.HandleFunc("POST /api/ports/shelve", s.shelvePorts)
 	s.mux.HandleFunc("GET /api/upgrade", s.getUpgrade)
 	s.mux.HandleFunc("POST /api/upgrade", s.startUpgrade)
+	s.mux.HandleFunc("POST /api/upgrade/cancel", s.cancelUpgrade)
 	s.mux.HandleFunc("POST /api/vlan/route", s.routeVLAN)
 	s.mux.HandleFunc("POST /api/vlan/plan", s.planVLAN)
 	s.mux.HandleFunc("POST /api/vlan/apply", s.applyVLAN)

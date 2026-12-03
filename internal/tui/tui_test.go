@@ -443,3 +443,47 @@ func TestTabCompletesAPath(t *testing.T) {
 		t.Fatalf("after the second Tab: %q", got)
 	}
 }
+
+// An upgrade that is followed can be cancelled with c until the devices
+// are restarted.
+func TestUpgradeCancelled(t *testing.T) {
+	defer server.FastUpgrades()()
+	poll := upgradePoll
+	upgradePoll = 20 * time.Millisecond
+	defer func() { upgradePoll = poll }()
+
+	m, n := started(t)
+	for _, d := range n.Devices {
+		d.SlowInstall = 500 * time.Millisecond
+	}
+	file := filepath.Join(t.TempDir(), "sim-2.0.pkg")
+	os.WriteFile(file, []byte("2.0\nthe rest of the bundle\n"), 0o600)
+	typed(m, "u")
+	wait(t, m)
+	typed(m, "\r"+file+"\r")
+	typed(m, "\r")
+	typed(m, "y\r")
+	wait(t, m)
+	want(t, m, "as it starts", "Upgrade of sim-8p with sim-2.0.pkg", "c cancel the upgrade")
+	typed(m, "c")
+	want(t, m, "the question", "Cancel the upgrade?")
+	typed(m, "y\r")
+	for deadline := time.Now().Add(30 * time.Second); !strings.Contains(text(m), "The upgrade was cancelled."); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the upgrade was not cancelled:\n%s", text(m))
+		}
+		select {
+		case fn := <-m.results:
+			fn()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	if strings.Contains(text(m), "c cancel the upgrade") {
+		t.Errorf("a cancelled upgrade still offers to be cancelled:\n%s", text(m))
+	}
+	for _, d := range n.Devices {
+		if _, v := d.Booted(); v != "1.0" {
+			t.Fatalf("%s runs %s", d.Name, v)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +60,13 @@ func (d *Device) Booted() (slot, version string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.sw.booted, d.sw.versions[d.sw.booted]
+}
+
+// BootOrder is the slots in the order the device tries them at boot.
+func (d *Device) BootOrder() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.sw.bootOrder)
 }
 
 // Away takes the device off the network for a while, without it

@@ -45,7 +45,7 @@ func (m *model) closeSheet() {
 	if m.leave != nil {
 		m.leave()
 	}
-	m.sheet, m.leave = nil, nil
+	m.sheet, m.leave, m.cancel = nil, nil, nil
 }
 
 // reload reads the topology the server has, after something that
@@ -311,7 +311,33 @@ func (m *model) unused() {
 
 // upgradeOver says whether an upgrade is no longer running.
 func upgradeOver(u *server.Upgrade) bool {
-	return u.State == "done" || u.State == "failed" || u.State == "idle"
+	return u.State == "done" || u.State == "failed" || u.State == "cancelled" || u.State == "idle"
+}
+
+// cancelUpgrade stops the upgrade that runs, after asking. What comes
+// of it shows in the upgrade as it is followed.
+func (m *model) cancelUpgrade() {
+	m.yes("Cancel the upgrade? No device has restarted yet.", func(ok bool) {
+		if !ok {
+			return
+		}
+		m.do("Cancelling the upgrade…", func() error { return m.c.call(m.ctx, "POST", "/api/upgrade/cancel", nil, nil) }, func(err error) {
+			if err != nil {
+				m.fail(err)
+				return
+			}
+			m.say("The upgrade is being cancelled.")
+		})
+	})
+}
+
+// cancellable sets whether the upgrade on the sheet can be cancelled:
+// until the devices are restarted.
+func (m *model) cancellable(u *server.Upgrade) {
+	m.cancel = nil
+	if !upgradeOver(u) && u.State != "restarting" {
+		m.cancel = m.cancelUpgrade
+	}
 }
 
 // upgradeLines is an upgrade as it stands, to read.
@@ -527,6 +553,7 @@ var upgradePoll = time.Second
 func (m *model) watchUpgrade(st *server.Upgrade) {
 	ctx, stop := context.WithCancel(m.ctx)
 	m.show(upgradeLines(st), stop)
+	m.cancellable(st)
 	go func() {
 		for {
 			select {
@@ -543,9 +570,12 @@ func (m *model) watchUpgrade(st *server.Upgrade) {
 					return // put away in the meantime
 				}
 				m.sheet = upgradeLines(now)
+				m.cancellable(now)
 				if upgradeOver(now) {
 					if now.State == "done" {
 						m.say("The upgrade is done.")
+					} else if now.State == "cancelled" {
+						m.say("The upgrade was cancelled.")
 					} else {
 						m.note, m.noteBad = "The upgrade failed.", true
 					}

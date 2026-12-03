@@ -28,6 +28,12 @@ type upgrade struct {
 // switches, waits for the upgrade to end and returns how it went.
 func runUpgrade(t *testing.T, h http.Handler, canary string) upgrade {
 	t.Helper()
+	startUpgrade(t, h, canary)
+	return waitUpgrade(t, h)
+}
+
+func startUpgrade(t *testing.T, h http.Handler, canary string) {
+	t.Helper()
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	mw.WriteField("type", "sim-8p")
@@ -43,7 +49,10 @@ func runUpgrade(t *testing.T, h http.Handler, canary string) upgrade {
 	if rec.Code != 200 {
 		t.Fatalf("start: %d %s", rec.Code, rec.Body)
 	}
+}
 
+func waitUpgrade(t *testing.T, h http.Handler) upgrade {
+	t.Helper()
 	var u upgrade
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		rec := httptest.NewRecorder()
@@ -52,7 +61,7 @@ func runUpgrade(t *testing.T, h http.Handler, canary string) upgrade {
 		if err := json.Unmarshal(rec.Body.Bytes(), &u); err != nil {
 			t.Fatal(err)
 		}
-		if u.State == "done" || u.State == "failed" {
+		if u.State == "done" || u.State == "failed" || u.State == "cancelled" {
 			return u
 		}
 	}
@@ -272,5 +281,82 @@ func TestUpgradeDeviceAskedTooFast(t *testing.T) {
 	}
 	if got, other := dev(n, "access1").Pieces(), dev(n, "core1").Pieces(); got != other {
 		t.Errorf("access1 stored %d pieces and core1 %d, want the same", got, other)
+	}
+}
+
+// An upgrade that is cancelled before the devices restart leaves every
+// device on the software it ran, and starting it at the next restart
+// too: what a device had time to install is taken out of its boot order
+// again.
+func TestUpgradeCancelled(t *testing.T) {
+	defer server.FastUpgrades()()
+	s, n, _ := demo(t)
+	for _, d := range n.Devices {
+		d.SlowInstall = 300 * time.Millisecond
+	}
+	// Four devices are sent the file at a time. The other two wait for
+	// their turn, and are never started.
+	whole := func() bool {
+		for _, d := range n.Devices {
+			if d.Pieces() >= 4 {
+				return true
+			}
+		}
+		return false
+	}
+	startUpgrade(t, s, "")
+	for deadline := time.Now().Add(5 * time.Second); !whole() && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	post(t, s, "/api/upgrade/cancel", nil, nil, 200)
+
+	u := waitUpgrade(t, s)
+	if u.State != "cancelled" || !strings.Contains(u.Error, "No device was restarted") {
+		t.Fatalf("upgrade: %+v", u)
+	}
+	for _, d := range u.Devices {
+		if d.State != "skipped" {
+			t.Errorf("%s: %+v", d.Label, d)
+		}
+	}
+	for _, d := range n.Devices {
+		if slot, v := d.Booted(); v != "1.0" || d.BootOrder()[0] != slot {
+			t.Errorf("%s runs %s from %s and starts %s next, want 1.0 and the same slot", d.Name, v, slot, d.BootOrder()[0])
+		}
+	}
+	untouched := 0
+	for _, d := range n.Devices {
+		if d.Pieces() == 0 {
+			untouched++
+		}
+	}
+	if untouched < 2 {
+		t.Errorf("%d devices were never sent the file, want at least the 2 that waited for their turn", untouched)
+	}
+	// It is over, so there is nothing to cancel, and a new one can start.
+	post(t, s, "/api/upgrade/cancel", nil, nil, 409)
+	if u := runUpgrade(t, s, ""); u.State != "done" {
+		t.Fatalf("upgrade after a cancelled one: %+v", u)
+	}
+}
+
+// Once the devices are being restarted it is too late to cancel.
+func TestUpgradeCancelTooLate(t *testing.T) {
+	defer server.FastUpgrades()()
+	s, _, _ := demo(t)
+	startUpgrade(t, s, "")
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, httptest.NewRequest("GET", "/api/upgrade", nil))
+		if strings.Contains(rec.Body.String(), `"state":"restarting"`) {
+			break
+		}
+	}
+	body := post(t, s, "/api/upgrade/cancel", nil, nil, 409)
+	if !strings.Contains(body, "too late") && !strings.Contains(body, "already over") {
+		t.Fatalf("cancel: %s", body)
+	}
+	if u := waitUpgrade(t, s); u.State != "done" {
+		t.Fatalf("upgrade: %+v", u)
 	}
 }

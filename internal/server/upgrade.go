@@ -71,6 +71,10 @@ type UpgradeDevice struct {
 	Error   string `json:"error,omitempty"`
 	From    string `json:"from,omitempty"`
 	To      string `json:"to,omitempty"`
+
+	// order is the boot order before the installation, to put back
+	// when the upgrade is cancelled.
+	order []string
 }
 
 // Upgrade is one mass upgrade: a file, a type of device, and the
@@ -78,7 +82,8 @@ type UpgradeDevice struct {
 // whole upgrade alone first, and the others are only touched if it
 // comes back running the new software.
 type Upgrade struct {
-	// State is canary, installing, restarting, done or failed.
+	// State is canary, installing, restarting, done, failed or
+	// cancelled.
 	State   string           `json:"state"`
 	Type    string           `json:"type"`
 	File    string           `json:"file"`
@@ -90,6 +95,46 @@ type Upgrade struct {
 	token   string
 	devs    map[string]project.Device
 	serving map[string]net.Listener // by local address
+	// early ends when the upgrade is cancelled. It is what is done
+	// before a device is told to install that stops for it. From then
+	// on the device is on its own way.
+	early  context.Context
+	cancel context.CancelFunc
+}
+
+// over says whether a state is one an upgrade ends in.
+func over(state string) bool {
+	return slices.Contains([]string{"done", "failed", "cancelled"}, state)
+}
+
+// cancelUpgrade stops an upgrade that has not begun to restart devices.
+// Until then no device has changed what it runs. Past that point the
+// devices go down one after the other, and stopping halfway would leave
+// some of them on new software and some on old.
+func (s *Server) cancelUpgrade(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	u := s.upgrade
+	s.mu.Unlock()
+	if u == nil {
+		fail(w, http.StatusConflict, "no upgrade is running")
+		return
+	}
+	u.mu.Lock()
+	state := u.State
+	if state != "restarting" && !over(state) {
+		u.cancel()
+	}
+	u.mu.Unlock()
+	switch {
+	case over(state):
+		fail(w, http.StatusConflict, "the upgrade is already over")
+		return
+	case state == "restarting":
+		fail(w, http.StatusConflict, "the devices are restarting, it is too late to cancel")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(u.snapshot())
 }
 
 func (u *Upgrade) set(d *UpgradeDevice, fn func()) {
@@ -133,7 +178,7 @@ func (s *Server) startUpgrade(w http.ResponseWriter, r *http.Request) {
 	// minutes. Two pages that start an upgrade at the same time would
 	// else both find none running.
 	s.mu.Lock()
-	busy := s.upgrading || (s.upgrade != nil && !slices.Contains([]string{"done", "failed"}, s.upgrade.state()))
+	busy := s.upgrading || (s.upgrade != nil && !over(s.upgrade.state()))
 	if !busy {
 		s.upgrading = true
 	}
@@ -154,6 +199,7 @@ func (s *Server) startUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := &Upgrade{State: "installing", devs: map[string]project.Device{}, serving: map[string]net.Listener{}}
+	u.early, u.cancel = context.WithCancel(context.Background())
 	canary := ""
 	ok := false
 	defer func() {
@@ -264,14 +310,43 @@ func (s *Server) runUpgrade(u *Upgrade) {
 		u.mu.Lock()
 		u.State, u.Error = state, msg
 		u.mu.Unlock()
+		u.cancel()
 	}()
+	// cancelled ends an upgrade that was cancelled: what was installed
+	// is taken out of the boot order again, and the devices that were
+	// not reached are said to be skipped.
+	cancelled := func(msg string) {
+		var wg sync.WaitGroup
+		for _, d := range u.Devices {
+			switch d.State {
+			case "installed":
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					s.putBack(ctx, u, d)
+				}()
+			case "waiting":
+				u.set(d, func() { d.State, d.Message = "skipped", "not touched, the upgrade was cancelled" })
+			}
+		}
+		wg.Wait()
+		finish("cancelled", msg)
+	}
 
 	rest := u.Devices
 	if u.Devices[0].Canary {
 		c := u.Devices[0]
 		rest = u.Devices[1:]
-		if s.installOn(ctx, u, c) {
+		if s.installOn(ctx, u, c) && u.early.Err() == nil {
 			s.restart(ctx, u, c)
+		}
+		if u.early.Err() != nil {
+			if c.State == "done" {
+				cancelled("The upgrade was cancelled. The canary " + c.Label + " had restarted and runs the new software. No other device was touched.")
+			} else {
+				cancelled("The upgrade was cancelled. No device was restarted.")
+			}
+			return
 		}
 		if c.State != "done" {
 			for _, d := range rest {
@@ -308,9 +383,19 @@ func (s *Server) runUpgrade(u *Upgrade) {
 	// in order: the ones furthest from this machine first. A device
 	// that the others are reached through must not go down before
 	// they have been told to restart, or they never are.
+	//
+	// From here the upgrade is not cancelled, and that is decided
+	// under the lock a cancel is made under.
 	u.mu.Lock()
-	u.State = "restarting"
+	stop := u.early.Err() != nil
+	if !stop {
+		u.State = "restarting"
+	}
 	u.mu.Unlock()
+	if stop {
+		cancelled("The upgrade was cancelled. No device was restarted.")
+		return
+	}
 	var pending []*pendingRestart
 	var mu sync.Mutex
 	for _, tier := range s.restartOrder(rest) {
@@ -374,7 +459,9 @@ func readSoftware(ctx context.Context, c *restconf.Client, waiting func(try int,
 		if waiting != nil {
 			waiting(try, err)
 		}
-		time.Sleep(upgradeRetryPause)
+		if !pause(ctx, upgradeRetryPause) {
+			return nil, ctx.Err()
+		}
 	}
 }
 
@@ -593,20 +680,36 @@ func (s *Server) installOn(ctx context.Context, u *Upgrade, ud *UpgradeDevice) b
 		u.set(ud, func() { ud.State, ud.Error = "failed", fmt.Sprintf(format, a...) })
 		return false
 	}
+	// Until the device is told to install, a cancel stops here.
+	skipped := func() bool {
+		u.set(ud, func() {
+			ud.State, ud.Percent, ud.Message = "skipped", 0, "nothing was installed, the upgrade was cancelled"
+		})
+		return false
+	}
+	if u.early.Err() != nil {
+		return skipped()
+	}
 	u.set(ud, func() { ud.State, ud.Message = "installing", "starting" })
 
 	waiting := func(try int, err error) {
 		u.set(ud, func() { ud.Message = fmt.Sprintf("no contact (%s), trying again, try %d", reason(err), try+1) })
 	}
-	before, err := readSoftware(ctx, c, waiting)
+	before, err := readSoftware(u.early, c, waiting)
+	if u.early.Err() != nil {
+		return skipped()
+	}
 	if err != nil {
 		return failed("could not read the software state, nothing was installed: %v", err)
 	}
+	ud.order = before.BootOrder
 	u.set(ud, func() { ud.Message = "starting" })
 	// The file is sent to the device. One with older software cannot
 	// take it that way, and fetches it from this machine instead.
 	input := map[string]any{"infix-system:input": map[string]any{"uploaded": []any{nil}}}
-	switch err := s.upload(ctx, u, ud, c); {
+	switch err := s.upload(u.early, u, ud, c); {
+	case u.early.Err() != nil:
+		return skipped()
 	case errors.Is(err, errNoUpload):
 		link, err := s.serve(u, d)
 		if err != nil {
@@ -710,6 +813,28 @@ func (s *Server) installOn(ctx context.Context, u *Upgrade, ud *UpgradeDevice) b
 			return failed("the installation ended but the boot order did not change")
 		}
 	}
+}
+
+// putBack makes a device that has installed the new software start the
+// old one at its next restart, as before. The new software stays in the
+// spare slot, where the next installation writes over it.
+func (s *Server) putBack(ctx context.Context, u *Upgrade, ud *UpgradeDevice) {
+	c := s.client(u.devs[ud.ID])
+	c.SetTimeout(upgradeTimeout)
+	input := map[string]any{"infix-system:input": map[string]any{"boot-order": ud.order}}
+	var err error
+	for begun := time.Now(); ; time.Sleep(upgradeRetryPause) {
+		if err = c.RPC(ctx, "infix-system:set-boot-order", input, nil); err == nil || !transient(err) || time.Since(begun) > upgradeReach {
+			break
+		}
+	}
+	u.set(ud, func() {
+		if err != nil {
+			ud.State, ud.Error = "failed", fmt.Sprintf("the upgrade was cancelled, but the boot order could not be put back, so it starts the new software at its next restart: %v", err)
+			return
+		}
+		ud.State, ud.Percent, ud.Message = "skipped", 0, "the upgrade was cancelled. The new software was installed, but the device starts the old one as before"
+	})
 }
 
 // restart boots the device into what was installed and checks that it

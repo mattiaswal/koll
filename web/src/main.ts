@@ -1307,7 +1307,7 @@ let upgradeBox: HTMLElement | null = null;
 let upgradeJob: api.Upgrade = { state: "idle", devices: [] };
 let upgradeTimer: number | undefined;
 
-const upgradeRunning = () => !["idle", "done", "failed"].includes(upgradeJob.state);
+const upgradeRunning = () => !["idle", "done", "failed", "cancelled"].includes(upgradeJob.state);
 
 // softwareTypes is the device types that can be upgraded, with the
 // devices of each.
@@ -1443,9 +1443,27 @@ function drawUpgrade() {
     restarting: "Restarting",
     done: "Upgrade done",
     failed: "Upgrade failed",
+    cancelled: "Upgrade cancelled",
   };
   out.append(el("h3", `${title[u.state] ?? u.state}: ${u.file} on ${u.type}`));
-  if (u.error) out.append(el("p", u.error, "error"));
+  if (u.error) out.append(el("p", u.error, u.state === "cancelled" ? "hint" : "error"));
+  // Until the devices restart, none of them has changed what it runs,
+  // and the upgrade can be called off.
+  if (running && u.state !== "restarting") {
+    const cancel = el("button", "Cancel the upgrade");
+    cancel.type = "button";
+    cancel.onclick = async () => {
+      if (!confirm("Cancel the upgrade? No device has restarted yet. What a device has installed is taken out of its boot order again.")) return;
+      cancel.disabled = true;
+      try {
+        upgradeJob = await api.cancelUpgrade();
+      } catch (err) {
+        showError(err);
+      }
+      drawUpgrade();
+    };
+    out.append(cancel);
+  }
   const table = el("table");
   for (const d of u.devices) {
     const tr = el("tr");
