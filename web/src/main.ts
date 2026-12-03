@@ -253,6 +253,8 @@ function applyStyle() {
         "border-width": 0,
         "underlay-padding": 7,
         "underlay-shape": "round-rectangle",
+        // Clear of the glow.
+        "text-margin-y": 11,
       },
     },
     // A device with alarms glows in the colour of its worst alarm.
@@ -290,8 +292,8 @@ function applyStyle() {
         "text-max-width": `${labelWidth}px`,
         "source-label": "data(aPort)",
         "target-label": "data(bPort)",
-        "source-text-offset": 42,
-        "target-text-offset": 42,
+        "source-text-offset": (e: cytoscape.EdgeSingular) => e.data("aOff") ?? portOffset,
+        "target-text-offset": (e: cytoscape.EdgeSingular) => e.data("bOff") ?? portOffset,
         "font-size": 10,
         color: css("--muted"),
         "text-background-color": css("--bg"),
@@ -301,12 +303,68 @@ function applyStyle() {
     },
     { selector: "edge.wifi", style: { "line-style": "dotted", width: 3 } },
     { selector: "edge.mismatch", style: { "line-color": css("--warn"), "line-style": "dashed", color: css("--warn") } },
-    { selector: "edge:selected", style: { width: 4, "line-color": css("--text") } },
+    // A picked link shows the ends that are left out to keep the map
+    // readable, see shownPort.
+    { selector: "edge:selected", style: { width: 4, "line-color": css("--text"), "source-label": "data(aFull)", "target-label": "data(bFull)" } },
     { selector: "edge.path", style: { width: 5, "line-color": css("--accent"), color: css("--text") } },
   ]);
 }
 applyStyle();
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyStyle);
+
+// shownPort is the name of a port as the map shows it at the end of a
+// link. A device that is not managed has no port name to show, only the
+// MAC address it was heard from, and a network with many devices on it
+// would have a pile of them around it. That end is shown when the link
+// is picked, and in the panel.
+function shownPort(t: api.Topology, e: api.End) {
+  const port = e.port ?? "";
+  const managed = t.nodes.find((n) => n.id === e.node)?.managed;
+  return !managed && /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(port) ? "" : port;
+}
+
+// portOffset is how far from a device the name of a port is put, along
+// the link.
+const portOffset = 42;
+
+// placePortLabels moves the port name of a link further out where it
+// would lie on the text under the device: the name, the addresses and
+// the alarms. A link that leaves a device downwards goes right through
+// that text.
+function placePortLabels() {
+  const at = (node: cytoscape.NodeSingular, other: cytoscape.NodeSingular, text: string) => {
+    const a = node.position(), b = other.position();
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (!text || len === 0) return portOffset;
+    const dx = (b.x - a.x) / len, dy = (b.y - a.y) / len;
+    // The offset is counted from where the link leaves the box.
+    const edge = Math.min(node.width() / 2 / Math.max(Math.abs(dx), 1e-6), node.height() / 2 / Math.max(Math.abs(dy), 1e-6));
+    const lines = String(node.data("label") ?? "").split("\n");
+    const half = Math.max(...lines.map((l) => l.length)) * 3.4 + text.length * 3 + 6;
+    const top = node.height() / 2, bottom = top + 11 + lines.length * 15 + 10;
+    const d = edge + portOffset;
+    if (dy <= 0 || Math.abs(d * dx) > half || d * dy > bottom || d * dy < top - 8) return portOffset;
+    // Out below the text or out to the side of it, whichever is nearer,
+    // but not past the middle of the link.
+    const out = Math.min(bottom / dy, half / Math.max(Math.abs(dx), 1e-6));
+    return Math.max(portOffset, Math.min(out, len / 2 - 12) - edge);
+  };
+  cy.batch(() => {
+    cy.edges().forEach((e) => {
+      const aOff = at(e.source(), e.target(), e.data("aPort")), bOff = at(e.target(), e.source(), e.data("bPort"));
+      if (aOff !== e.data("aOff")) e.data("aOff", aOff);
+      if (bOff !== e.data("bOff")) e.data("bOff", bOff);
+    });
+  });
+}
+let placing = 0;
+cy.on("position", "node", () => {
+  if (placing) return;
+  placing = requestAnimationFrame(() => {
+    placing = 0;
+    placePortLabels();
+  });
+});
 
 // render replaces the graph. A node keeps its place if it is on the map
 // already or has a saved position. A new node lands next to a neighbor.
@@ -358,8 +416,12 @@ function render(t: api.Topology) {
           key: linkKey(l),
           source: l.a.node,
           target: l.b.node,
-          aPort: l.a.port ?? "",
-          bPort: l.b.port ?? "",
+          aPort: shownPort(t, l.a),
+          bPort: shownPort(t, l.b),
+          aFull: l.a.port ?? "",
+          bFull: l.b.port ?? "",
+          aOff: portOffset,
+          bOff: portOffset,
           // Spaces in the list, so a long one can wrap onto more lines.
           vlans: [wifiText(l), passing(l).length ? `VLAN ${ranges(passing(l)).replace(/,/g, ", ")}` : ""].filter(Boolean).join(", "),
         },
@@ -368,6 +430,7 @@ function render(t: api.Topology) {
     );
   });
 
+  placePortLabels();
   if (auto && t.nodes.length > 0) {
     arrange();
   } else if (fresh.length > 0 || first) {

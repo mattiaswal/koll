@@ -358,6 +358,7 @@ And a link:
 | | |
 |---|---|
 | Label | The VLANs it carries, and for wifi the network name and signal. |
+| At the ends | The port names. A device that is not managed has only the MAC address it was heard from, which is shown when the link is picked. |
 | Dotted | A wifi link. |
 | Dashed in the warning colour | Some VLAN does not get across it. |
 
