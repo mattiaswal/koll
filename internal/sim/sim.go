@@ -116,11 +116,13 @@ type peer struct {
 }
 
 // radio is the wifi side of a port. An access point has stations, a
-// station has ap set.
+// station has ap set, and a mesh point has peers.
 type radio struct {
 	ssid     string
 	ap       *Device
 	stations []*Device
+	mesh     bool
+	peers    []*Device
 }
 
 func New() *Network { return &Network{} }
@@ -183,6 +185,20 @@ func (n *Network) Wifi(ap, sta *Device, ssid string) {
 	ap.wifi["wlan0"].stations = append(ap.wifi["wlan0"].stations, sta)
 	sta.wifi["wlan0"].ap = ap
 	n.Link(ap, "wlan0", sta, "wlan0")
+}
+
+// Mesh makes a and b peers in a mesh. Each gets a mesh0 port, which is
+// one port however many peers it has.
+func (n *Network) Mesh(a, b *Device, id string) {
+	for _, d := range []*Device{a, b} {
+		if d.wifi["mesh0"] == nil {
+			d.Ports = append(d.Ports, "mesh0")
+			d.wifi["mesh0"] = &radio{ssid: id, mesh: true}
+			d.ifcfg["mesh0"] = obj{"name": "mesh0", "type": "infix-if-type:wifi"}
+		}
+	}
+	a.wifi["mesh0"].peers = append(a.wifi["mesh0"].peers, b)
+	b.wifi["mesh0"].peers = append(b.wifi["mesh0"].peers, a)
 }
 
 // DemoWifi is Demo with one more switch that hangs on access2 by wifi.
@@ -250,6 +266,7 @@ func Lab() *Network {
 }
 
 func (d *Device) wlanMAC() string { return d.portMAC(200) }
+func (d *Device) meshMAC() string { return d.portMAC(201) }
 
 func (n *Network) Start() {
 	for _, d := range n.Devices {
@@ -409,7 +426,14 @@ func (d *Device) oper(node string) (any, bool) {
 			if w := d.wifi[p]; w != nil {
 				o["type"] = "infix-if-type:wifi"
 				o["phys-address"] = d.wlanMAC()
-				if w.ap != nil {
+				if w.mesh {
+					var peers []obj
+					for _, p := range w.peers {
+						peers = append(peers, obj{"mac-address": p.meshMAC(), "signal-strength": -55, "rx-speed": 5850, "tx-speed": 5850})
+					}
+					o["phys-address"] = d.meshMAC()
+					o["infix-interfaces:wifi"] = obj{"mesh-point": obj{"mesh-id": w.ssid, "peers": obj{"peer": peers}}}
+				} else if w.ap != nil {
 					o["infix-interfaces:wifi"] = obj{"station": obj{
 						"ssid": w.ssid, "bssid": w.ap.wlanMAC(), "signal-strength": -58, "rx-speed": 5850, "tx-speed": 4333,
 					}}

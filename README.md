@@ -432,7 +432,9 @@ Things to know:
 - Only links on the map count. A way between the ends that goes
   through a switch that is not managed is not seen. A redundant link
   where one port is not known is left out, with a warning.
-- Wifi links are never used for the path.
+- A wifi link is used when it is between two mesh points, where the
+  radio is a bridge port. A station on an access point cannot carry a
+  VLAN. A redundant way that goes over one is left out, with a warning.
 - With redundant links the VLAN is a loop, and only spanning tree
   keeps a loop from taking the network down. So Koll turns
   spanning tree on, on every bridge the VLAN is on, as part of the same

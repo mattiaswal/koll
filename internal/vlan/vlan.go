@@ -127,14 +127,25 @@ func Route(g *topology.Graph, req Request) (hops []Hop, links []topology.Link, w
 		n := nodes[id]
 		return n != nil && n.Managed && n.Info != nil
 	}
-	// The links a VLAN can go over. A radio link is left out: a plain
-	// station cannot carry tagged frames to its access point.
-	var wired []*topology.Link
+	// The links a VLAN can go over. A cable can carry it, and so can
+	// a mesh link, where the radio is a port of the bridge like any
+	// other. A station on an access point cannot: it only carries its
+	// own traffic, and is no bridge port.
+	var wired, radio []*topology.Link
 	for i := range g.Links {
 		l := &g.Links[i]
-		if l.Wifi == nil && l.A.Node != l.B.Node && usable(l.A.Node) && usable(l.B.Node) {
+		if l.A.Node == l.B.Node || !usable(l.A.Node) || !usable(l.B.Node) {
+			continue
+		}
+		if l.Wifi != nil && l.Wifi.Kind != "mesh" {
+			radio = append(radio, l)
+		} else {
 			wired = append(wired, l)
 		}
+	}
+	everything := slices.Concat(wired, radio)
+	unfit := func(l *topology.Link) string {
+		return fmt.Sprintf("the radio link between %s and %s. A station on an access point cannot carry a VLAN", label(l.A.Node), label(l.B.Node))
 	}
 
 	// Breadth first from A. via[n] is the link that reached n, and
@@ -161,6 +172,12 @@ func Route(g *topology.Graph, req Request) (hops []Hop, links []topology.Link, w
 		}
 	}
 	if !seen[req.B.Node] {
+		for _, l := range radio {
+			if between(everything, l, req.A.Node, req.B.Node) {
+				return nil, nil, nil, fmt.Errorf("no path from %s to %s that can carry a VLAN: the way goes over %s",
+					label(req.A.Node), label(req.B.Node), unfit(l))
+			}
+		}
 		return nil, nil, nil, fmt.Errorf("no path from %s to %s through managed devices", label(req.A.Node), label(req.B.Node))
 	}
 
@@ -190,6 +207,14 @@ func Route(g *topology.Graph, req Request) (hops []Hop, links []topology.Link, w
 			}
 			included[l] = true
 		}
+		// A way that is left out is said, or it looks as if the
+		// VLAN has the redundancy the map shows.
+		for _, l := range radio {
+			if between(everything, l, req.A.Node, req.B.Node) {
+				warnings = append(warnings, fmt.Sprintf(
+					"There is another way between the ends, over %s, so the VLAN is not put on that way.", unfit(l)))
+			}
+		}
 	}
 
 	// The switches in the order they are reached from A, each with its
@@ -198,8 +223,13 @@ func Route(g *topology.Graph, req Request) (hops []Hop, links []topology.Link, w
 	for _, l := range wired {
 		if included[l] {
 			links = append(links, *l)
-			tagged[l.A.Node] = append(tagged[l.A.Node], l.A.Port)
-			tagged[l.B.Node] = append(tagged[l.B.Node], l.B.Port)
+			// One mesh radio is the port of the links to all its
+			// peers.
+			for _, e := range []topology.End{l.A, l.B} {
+				if !slices.Contains(tagged[e.Node], e.Port) {
+					tagged[e.Node] = append(tagged[e.Node], e.Port)
+				}
+			}
 		}
 	}
 	for _, id := range order {

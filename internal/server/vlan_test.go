@@ -24,7 +24,12 @@ import (
 // ID of each switch by name.
 func demo(t *testing.T) (*server.Server, *sim.Network, map[string]string) {
 	t.Helper()
-	n := sim.Demo()
+	return serve(t, sim.Demo())
+}
+
+// serve is demo for a network of the test's own.
+func serve(t *testing.T, n *sim.Network) (*server.Server, *sim.Network, map[string]string) {
+	t.Helper()
 	n.Start()
 	t.Cleanup(n.Close)
 
@@ -251,6 +256,51 @@ func TestVLANNotOverWifi(t *testing.T) {
 	body := post(t, s, "/api/vlan/plan", request(ids, "remote1", "e1", "access2", "e5", 10), nil, 400)
 	if !strings.Contains(body, "no path") {
 		t.Fatalf("got %s, want no path", body)
+	}
+}
+
+// A radio link that closes a ring is no way for a VLAN when it is a
+// station on an access point. That it is left out is said, since the
+// map shows a ring.
+func TestVLANWayOverRadioLeftOut(t *testing.T) {
+	n := sim.Demo()
+	n.Wifi(n.Devices[4], n.Devices[5], "backhaul")
+	s, _, ids := serve(t, n)
+
+	var plan vlan.Plan
+	post(t, s, "/api/vlan/plan", redundant(ids, "access1", "e5", "access2", "e6", 10), &plan, 200)
+	if !plan.OK || len(plan.Links) != 6 {
+		t.Fatalf("plan: ok %v, %d links, want the six cables", plan.OK, len(plan.Links))
+	}
+	if len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "radio link between access1 and access2") {
+		t.Errorf("warnings: %v", plan.Warnings)
+	}
+	// Nobody asked for the other ways when only the shortest is wanted.
+	var short vlan.Plan
+	post(t, s, "/api/vlan/plan", request(ids, "access1", "e5", "access2", "e6", 10), &short, 200)
+	if len(short.Warnings) != 0 {
+		t.Errorf("warnings for the shortest path: %v", short.Warnings)
+	}
+}
+
+// A mesh radio is a bridge port like any other, so a mesh link carries
+// the VLAN.
+func TestVLANOverMesh(t *testing.T) {
+	n := sim.Demo()
+	n.Mesh(n.Devices[4], n.Devices[5], "backbone")
+	s, n, ids := serve(t, n)
+
+	var plan vlan.Plan
+	req := redundant(ids, "access1", "e5", "access2", "e6", 10)
+	post(t, s, "/api/vlan/plan", req, &plan, 200)
+	if !plan.OK || len(plan.Links) != 7 || len(plan.Warnings) != 0 {
+		t.Fatalf("plan: ok %v, %d links, warnings %v, want seven links with the mesh", plan.OK, len(plan.Links), plan.Warnings)
+	}
+	post(t, s, "/api/vlan/apply", req, nil, 200)
+	for _, name := range []string{"access1", "access2"} {
+		if tagged, _ := vlanOf(dev(n, name), 10); !reflect.DeepEqual(tagged, []any{"e1", "mesh0"}) {
+			t.Errorf("%s: tagged %v, want e1 and mesh0", name, tagged)
+		}
 	}
 }
 
