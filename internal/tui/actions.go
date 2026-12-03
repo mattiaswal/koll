@@ -343,7 +343,11 @@ func (m *model) cancellable(u *server.Upgrade) {
 
 // upgradeLines is an upgrade as it stands, to read.
 func upgradeLines(u *server.Upgrade) []line {
-	title := fmt.Sprintf("Upgrade of %s with %s: %s", u.Type, u.File, u.State)
+	file := u.File
+	if u.Version != "" {
+		file += " (" + u.Version + ")"
+	}
+	title := fmt.Sprintf("Upgrade of %s with %s: %s", u.Type, file, u.State)
 	out := []line{{text: title, colour: head}}
 	if u.Error != "" {
 		out = append(out, line{text: u.Error, colour: bad})

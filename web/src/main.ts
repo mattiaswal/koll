@@ -1431,6 +1431,16 @@ function openUpgrade() {
     l.append(input);
     return l;
   };
+  // How many devices get the file at the same time. They share the way
+  // to this machine, and on a slow one fewer at a time is quicker.
+  const parallel = el("select");
+  parallel.name = "parallel";
+  for (const n of [1, 2, 4, 8]) {
+    const o = el("option", n === 1 ? "One device at a time" : `${n} devices at a time`);
+    o.value = String(n);
+    o.selected = n === 4;
+    parallel.append(o);
+  }
   const start = el("button", "Upload and upgrade");
   const close = el("button", "Close");
   close.type = "button";
@@ -1442,7 +1452,7 @@ function openUpgrade() {
   row.append(start, close);
   const note = el("p", "The canary is upgraded and restarted first. The others are only touched if it comes back on the new software. They then all install, and restart once every one of them has, the ones furthest from this machine first so that none is cut off before it has been told.", "hint");
   const error = el("p", undefined, "error");
-  form.append(wrap("Type of device", type), wrap("Software file", file), wrap("Canary", canary), note, row, error);
+  form.append(wrap("Type of device", type), wrap("Software file", file), wrap("Canary", canary), wrap("Send the file to", parallel), note, row, error);
   form.onsubmit = async (e) => {
     e.preventDefault();
     const nodes = types.get(type.value) ?? [];
@@ -1509,7 +1519,7 @@ function drawUpgrade() {
     failed: "Upgrade failed",
     cancelled: "Upgrade cancelled",
   };
-  out.append(el("h3", `${title[u.state] ?? u.state}: ${u.file} on ${u.type}`));
+  out.append(el("h3", `${title[u.state] ?? u.state}: ${u.file}${u.version ? ` (${u.version})` : ""} on ${u.type}`));
   if (u.error) out.append(el("p", u.error, u.state === "cancelled" ? "hint" : "error"));
   // Until the devices restart, none of them has changed what it runs,
   // and the upgrade can be called off.

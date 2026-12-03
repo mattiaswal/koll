@@ -80,6 +80,7 @@ export interface Upgrade {
   state: "idle" | "canary" | "installing" | "restarting" | "done" | "failed" | "cancelled";
   type?: string;
   file?: string;
+  version?: string;
   error?: string;
   devices: UpgradeDevice[];
 }

@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -84,9 +86,11 @@ type UpgradeDevice struct {
 type Upgrade struct {
 	// State is canary, installing, restarting, done, failed or
 	// cancelled.
-	State   string           `json:"state"`
-	Type    string           `json:"type"`
-	File    string           `json:"file"`
+	State string `json:"state"`
+	Type  string `json:"type"`
+	File  string `json:"file"`
+	// Version is the version the file says it holds, when it says.
+	Version string           `json:"version,omitempty"`
 	Error   string           `json:"error,omitempty"`
 	Devices []*UpgradeDevice `json:"devices"`
 
@@ -95,6 +99,9 @@ type Upgrade struct {
 	token   string
 	devs    map[string]project.Device
 	serving map[string]net.Listener // by local address
+	// parallel is how many devices are sent the file and install it
+	// at the same time.
+	parallel int
 	// early ends when the upgrade is cancelled. It is what is done
 	// before a device is told to install that stops for it. From then
 	// on the device is on its own way.
@@ -150,6 +157,53 @@ func (u *Upgrade) snapshot() json.RawMessage {
 	return raw
 }
 
+// bundleManifest reads what a software file says about itself: the type
+// of device it is for and the version it holds. Both are empty for a
+// file that does not say, or not in a way that is understood.
+//
+// A RAUC bundle ends with its signature and, in the last eight bytes,
+// the size of it. In the bundle formats Infix uses, the signature has
+// the manifest in it as plain text.
+func bundleManifest(path string) (compatible, version string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", ""
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() < 8 {
+		return "", ""
+	}
+	var tail [8]byte
+	if _, err := f.ReadAt(tail[:], st.Size()-8); err != nil {
+		return "", ""
+	}
+	n := binary.BigEndian.Uint64(tail[:])
+	if n == 0 || n > 1<<20 || int64(n)+8 > st.Size() {
+		return "", ""
+	}
+	sig := make([]byte, n)
+	if _, err := f.ReadAt(sig, st.Size()-8-int64(n)); err != nil {
+		return "", ""
+	}
+	_, update, found := bytes.Cut(sig, []byte("[update]\n"))
+	if !found {
+		return "", ""
+	}
+	for _, line := range strings.Split(string(update[:min(len(update), 1024)]), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		switch {
+		case !ok:
+			return compatible, version // the end of the section
+		case k == "compatible":
+			compatible = v
+		case k == "version":
+			version = v
+		}
+	}
+	return compatible, version
+}
+
 // softwareType is what the UI groups devices by for an upgrade.
 func softwareType(info *device.Info) string {
 	if info == nil || info.Software == nil {
@@ -198,7 +252,7 @@ func (s *Server) startUpgrade(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	u := &Upgrade{State: "installing", devs: map[string]project.Device{}, serving: map[string]net.Listener{}}
+	u := &Upgrade{State: "installing", devs: map[string]project.Device{}, serving: map[string]net.Listener{}, parallel: 4}
 	u.early, u.cancel = context.WithCancel(context.Background())
 	canary := ""
 	ok := false
@@ -223,6 +277,11 @@ func (s *Server) startUpgrade(w http.ResponseWriter, r *http.Request) {
 		case "canary":
 			v, _ := io.ReadAll(io.LimitReader(part, 1024))
 			canary = string(v)
+		case "parallel":
+			v, _ := io.ReadAll(io.LimitReader(part, 16))
+			if n, err := strconv.Atoi(string(v)); err == nil {
+				u.parallel = n
+			}
 		case "file":
 			u.File = filepath.Base(part.FileName())
 			f, err := os.CreateTemp("", "koll-upgrade-")
@@ -247,6 +306,16 @@ func (s *Server) startUpgrade(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "a device type and a file are required")
 		return
 	}
+	u.parallel = min(max(u.parallel, 1), 16)
+	// A file for another type of device is turned away here. The
+	// devices would turn it away too, but only after all of it has been
+	// sent to them.
+	compatible, version := bundleManifest(u.path)
+	if compatible != "" && compatible != u.Type {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("the file is software for %s, not for %s", compatible, u.Type))
+		return
+	}
+	u.Version = version
 
 	s.mu.Lock()
 	for _, d := range s.proj.Devices() {
@@ -367,7 +436,7 @@ func (s *Server) runUpgrade(u *Upgrade) {
 	u.State = "installing"
 	u.mu.Unlock()
 	var wg sync.WaitGroup
-	slots := make(chan struct{}, 4)
+	slots := make(chan struct{}, u.parallel)
 	for _, d := range rest {
 		wg.Add(1)
 		go func() {

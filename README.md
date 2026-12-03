@@ -589,7 +589,9 @@ what decides whether a file fits.
 1. The canary goes through the whole upgrade alone. It installs the
    file, restarts, and has to come back running the new software. If it
    does not, the upgrade stops and no other device is touched.
-2. The others install the file, four at a time.
+2. The others install the file, four at a time. The page lets you pick
+   another number. They share the way to this machine, and on a slow
+   one fewer at a time is quicker.
 3. When all of them have, they are restarted in one go, the ones
    furthest from this machine first.
 
@@ -617,9 +619,11 @@ the devices in.
 
 Things to know:
 
-- Koll cannot tell what version a file holds. It judges an upgrade by
-  the device starting from the slot that was written, and shows the
-  version before and after for you to check.
+- Koll reads the type of device and the version out of the file, when
+  the file has them where an Infix bundle does. A file for another type
+  is turned away before anything is sent. The version is shown, but an
+  upgrade is still judged by the device starting from the slot that was
+  written, with the version before and after for you to check.
 - One device failing does not hold back the rest. They still restart
   into the new software.
 - A running upgrade can be cancelled until the devices are restarted,

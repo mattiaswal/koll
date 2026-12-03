@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"mime/multipart"
@@ -357,6 +358,48 @@ func TestUpgradeCancelTooLate(t *testing.T) {
 		t.Fatalf("cancel: %s", body)
 	}
 	if u := waitUpgrade(t, s); u.State != "done" {
+		t.Fatalf("upgrade: %+v", u)
+	}
+}
+
+// bundle is a software file that says what it is the way an Infix
+// bundle does: in its signature, which ends the file with its size.
+func bundle(compatible, version string) []byte {
+	sig := "signed\x00[update]\ncompatible=" + compatible + "\nversion=" + version + "\n\n[bundle]\nformat=verity\n\x00more"
+	out := []byte(version + "\nthe rest of the bundle\n" + sig)
+	return binary.BigEndian.AppendUint64(out, uint64(len(sig)))
+}
+
+// A file that says it is for another type of device is turned away
+// before any device is sent it. One for the right type shows its
+// version.
+func TestUpgradeFileForAnotherType(t *testing.T) {
+	defer server.FastUpgrades()()
+	s, n, _ := demo(t)
+	start := func(file []byte) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		mw.WriteField("type", "sim-8p")
+		mw.WriteField("parallel", "2")
+		f, _ := mw.CreateFormFile("file", "x.pkg")
+		f.Write(file)
+		mw.Close()
+		req := httptest.NewRequest("POST", "/api/upgrade", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := start(bundle("sim-4p", "3.0")); rec.Code != 400 || !strings.Contains(rec.Body.String(), "software for sim-4p, not for sim-8p") {
+		t.Fatalf("a file for another type: %d %s", rec.Code, rec.Body)
+	}
+	if dev(n, "core1").Pieces() != 0 {
+		t.Fatal("core1 was sent a file for another type")
+	}
+	if rec := start(bundle("sim-8p", "3.0")); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"version":"3.0"`) {
+		t.Fatalf("a file for this type: %d %s", rec.Code, rec.Body)
+	}
+	if u := waitUpgrade(t, s); u.State != "done" || u.Devices[0].To != "3.0" {
 		t.Fatalf("upgrade: %+v", u)
 	}
 }
