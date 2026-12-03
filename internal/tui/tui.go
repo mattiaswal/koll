@@ -470,6 +470,9 @@ func (m *model) press(k key) bool {
 	case 'b':
 		m.backup()
 		return true
+	case 'R':
+		m.restore()
+		return true
 	case 'u':
 		m.upgrade()
 		return true
@@ -647,7 +650,7 @@ func (m *model) view() screen {
 	case m.open != "":
 		put(dim, "Esc back  c console  s save  d remove  port: x shelve  i address  - remove address")
 	default:
-		put(dim, "Enter open  r read  a add  l log in  s save  p ports  u upgrade  b backup  q quit")
+		put(dim, "Enter open  r read  a add  l log in  s save  p ports  u upgrade  b backup  R restore  q quit")
 	}
 	return s
 }

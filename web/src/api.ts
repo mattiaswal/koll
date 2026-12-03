@@ -245,6 +245,30 @@ export async function startUpgrade(form: FormData): Promise<Upgrade> {
   return res.json();
 }
 
+export interface RestoreResult {
+  id: string;
+  label: string;
+  file?: string;
+  status: "differs" | "same" | "missing" | "restored" | "failed";
+  error?: string;
+}
+
+// restore sends a backup zip. Without nodes it only compares the backup
+// with what the devices have. With nodes, those devices get their file
+// written to startup.
+export async function restore(zip: File, nodes?: string[]): Promise<{ results: RestoreResult[]; topology?: Topology }> {
+  const form = new FormData();
+  form.append("file", zip);
+  if (nodes) form.append("apply", "1");
+  for (const n of nodes ?? []) form.append("nodes", n);
+  const res = await fetch("/api/restore", { method: "POST", body: form });
+  if (!res.ok) {
+    const msg = await res.json().then((j) => j.error, () => res.statusText);
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
 // backup fetches the startup config of every device as one zip.
 export async function backup() {
   const res = await fetch("/api/backup");

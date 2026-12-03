@@ -1324,6 +1324,7 @@ function softwareTypes() {
 function openUpgrade() {
   const box = el("div");
   box.id = "upgradebox";
+  box.className = "filebox";
   box.append(el("h2", "Upgrade"));
 
   const form = el("form");
@@ -1484,6 +1485,112 @@ function drawUpgrade() {
 }
 $("#upgrade").addEventListener("click", openUpgrade);
 
+// The restore box is kept like the upgrade box, for the file picked in
+// it.
+let restoreBox: HTMLElement | null = null;
+
+function openRestore() {
+  const box = el("div");
+  box.id = "restorebox";
+  box.className = "filebox";
+  box.append(el("h2", "Restore"));
+  const form = el("form");
+  const file = el("input");
+  file.type = "file";
+  file.required = true;
+  file.accept = ".zip";
+  const l = el("label", "Backup file");
+  l.append(file);
+  const compare = el("button", "Compare");
+  const close = el("button", "Close");
+  close.type = "button";
+  close.onclick = () => {
+    restoreBox = null;
+    renderPanel();
+  };
+  const row = el("div", undefined, "row");
+  row.append(compare, close);
+  const note = el("p", "The backup is first compared with what the devices have. Nothing is written until you say which devices to restore.", "hint");
+  const out = el("div");
+  form.append(l, note, row);
+  box.append(form, out);
+
+  const word: Record<api.RestoreResult["status"], string> = {
+    differs: "differs from the backup",
+    same: "same as the backup",
+    missing: "not in the backup",
+    restored: "restored",
+    failed: "failed",
+  };
+  const show = (results: api.RestoreResult[], pick: boolean) => {
+    out.replaceChildren();
+    const table = el("table");
+    const boxes: HTMLInputElement[] = [];
+    for (const r of results) {
+      const tr = el("tr");
+      const name = el("td");
+      if (pick) {
+        const cb = el("input");
+        cb.type = "checkbox";
+        cb.value = r.id;
+        cb.checked = r.status === "differs";
+        cb.disabled = r.status !== "differs";
+        boxes.push(cb);
+        const lab = el("label");
+        lab.append(cb, " " + r.label);
+        name.append(lab);
+      } else name.textContent = r.label;
+      const what = el("td");
+      what.append(el("span", word[r.status], r.status === "failed" ? "state-failed" : r.status === "restored" ? "state-done" : r.status === "differs" ? "" : "state-skipped"));
+      if (r.error) what.append(el("div", r.error, "error"));
+      tr.append(name, what);
+      table.append(tr);
+    }
+    out.append(table);
+    if (!pick) {
+      if (results.some((r) => r.status === "restored"))
+        out.append(el("p", "Only startup was written. The devices go on as they were until they restart. Until then they show as not saved, and Save to startup would write the config they run over what was restored.", "warn"));
+      return;
+    }
+    if (!results.some((r) => r.status === "differs")) {
+      out.append(el("p", "No device differs from the backup, so there is nothing to restore.", "hint"));
+      return;
+    }
+    const go = el("button", "Restore to startup");
+    go.type = "button";
+    go.onclick = async () => {
+      const nodes = boxes.filter((b) => b.checked).map((b) => b.value);
+      if (nodes.length === 0 || !file.files?.[0]) return;
+      if (!confirm(`Write the startup config from ${file.files[0].name} to ${nodes.length} ${nodes.length === 1 ? "device" : "devices"}? It takes effect when a device restarts.`)) return;
+      go.disabled = true;
+      try {
+        const r = await api.restore(file.files[0], nodes);
+        show(r.results, false);
+        if (r.topology) render(r.topology);
+      } catch (err) {
+        showError(err);
+        go.disabled = false;
+      }
+    };
+    out.append(go);
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!file.files?.[0]) return;
+    compare.disabled = true;
+    out.replaceChildren(el("p", "Reading the startup config of every device…", "hint"));
+    try {
+      show((await api.restore(file.files[0])).results, true);
+    } catch (err) {
+      out.replaceChildren(el("p", err instanceof Error ? err.message : String(err), "error"));
+    }
+    compare.disabled = false;
+  };
+  restoreBox = box;
+  renderPanel();
+}
+$("#restore").addEventListener("click", openRestore);
+
 // closeConsole ends the open console, if there is one.
 let closeConsole: (() => void) | null = null;
 
@@ -1588,6 +1695,7 @@ function drawPanel() {
   if (addr) panel.append(renderAddr());
   if (unused) panel.append(renderUnused());
   if (upgradeBox) panel.append(upgradeBox);
+  if (restoreBox) panel.append(restoreBox);
   if (vlan) panel.append(renderVlan());
   const link = topo.links.find((l) => linkKey(l) === selectedLink);
   if (link) renderLink(panel, link);

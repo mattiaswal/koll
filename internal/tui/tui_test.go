@@ -316,7 +316,7 @@ func TestDisableUnusedPorts(t *testing.T) {
 // A backup is written where the tool was started, and a device is
 // taken out of the project after a yes.
 func TestBackupAndRemove(t *testing.T) {
-	m, _ := started(t)
+	m, n := started(t)
 	dir := t.TempDir()
 	t.Chdir(dir)
 	typed(m, "b")
@@ -329,6 +329,22 @@ func TestBackupAndRemove(t *testing.T) {
 	if st, _ := os.Stat(files[0]); st.Size() == 0 || st.Mode().Perm() != 0o600 {
 		t.Fatalf("the zip: %d bytes, mode %v", st.Size(), st.Mode())
 	}
+
+	// The backup just made is what the devices have.
+	typed(m, "R"+files[0]+"\r")
+	wait(t, m)
+	want(t, m, "a restore with nothing to do", "Restore from startup-config-", "same as the backup", "No device differs from the backup")
+	typed(m, "\x1b")
+	// A device whose startup has changed since is offered, and written
+	// back after a yes.
+	n.Devices[0].SetStartup([]byte(`{"ietf-system:system":{"hostname":"other"}}`))
+	typed(m, "R"+files[0]+"\r")
+	wait(t, m)
+	want(t, m, "a restore", "differs from the backup", "Write the startup config back to the 1 device that differs?")
+	typed(m, "y\r")
+	wait(t, m)
+	want(t, m, "after the restore", "Restored from startup-config-", "restored", "Only startup was written.")
+	typed(m, "\x1b")
 
 	open(t, m, "access2")
 	typed(m, "d")

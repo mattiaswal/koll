@@ -206,6 +206,7 @@ with its addresses, alarms and ports.
 | `p` | List the unused ports, and switch them off after asking. |
 | `u` | Upgrade all devices of one type, or show the upgrade that runs. |
 | `b` | Backup, written as a zip to the directory Koll was started in. |
+| `R` | Restore from a backup zip, after showing which devices differ. |
 | `q` | Quit. |
 
 In an open device:
@@ -563,7 +564,17 @@ zip.
 The files hold what the device holds: password hashes and, depending on
 the device, private keys. Store the zip accordingly.
 
-There is no restore.
+Restore takes such a zip and writes the files back. It first compares
+the backup with the startup config each device has now and shows which
+devices differ. You pick which of those to restore. A device is matched
+to its file by its address as listed in `backup.txt`, else by its
+hostname.
+
+Only startup is written. The device goes on running what it runs, so a
+restore changes nothing until the device restarts, and cannot cut you
+off from it while you look. Until then the device shows as not saved,
+and Save to startup would write the config it runs over what was
+restored.
 
 ## Upgrade
 

@@ -269,6 +269,14 @@ func Lab() *Network {
 	return n
 }
 
+// SetStartup makes raw the startup config of the device, as when it has
+// been changed and saved since a backup.
+func (d *Device) SetStartup(raw []byte) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.startup = raw
+}
+
 func (d *Device) wlanMAC() string { return d.portMAC(200) }
 func (d *Device) meshMAC() string { return d.portMAC(201) }
 

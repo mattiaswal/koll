@@ -166,17 +166,17 @@ tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
 #unusedbox td { vertical-align: top; overflow-wrap: anywhere; }
 #unusedbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
 #unusedbox input[type=checkbox] { width: auto; }
-#upgradebox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
-#upgradebox h2 { margin-bottom: 6px; }
-#upgradebox label { display: block; margin-top: 8px; color: var(--muted); }
-#upgradebox select, #upgradebox input[type=file] {
+.filebox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
+.filebox h2 { margin-bottom: 6px; }
+.filebox label { display: block; margin-top: 8px; color: var(--muted); }
+.filebox select, .filebox input[type=file] {
   display: block; width: 100%; margin-top: 2px; font: inherit; color: var(--text);
   padding: 5px 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 5px;
 }
-#upgradebox .row { display: flex; gap: 6px 10px; margin-top: 10px; }
-#upgradebox p { margin: 6px 0; }
-#upgradebox td { vertical-align: top; }
-#upgradebox progress { width: 100%; height: 6px; display: block; margin-top: 3px; }
+.filebox .row { display: flex; gap: 6px 10px; margin-top: 10px; }
+.filebox p { margin: 6px 0; }
+.filebox td { vertical-align: top; }
+.filebox progress { width: 100%; height: 6px; display: block; margin-top: 3px; }
 .state-done { color: var(--ok); }
 .state-failed { color: var(--bad); }
 .state-skipped, .state-waiting { color: var(--muted); }
@@ -210,3 +210,5 @@ td button { padding: 1px 7px; }
   #panel { width: auto; min-width: 0; max-width: none; max-height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
   #grip { display: none; }
 }
+#restorebox input[type=checkbox] { width: auto; }
+#restorebox td label { display: inline; margin: 0; color: var(--text); }

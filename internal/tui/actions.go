@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -649,4 +650,127 @@ func (m *model) runConsole(id string, fd int, typed <-chan []byte) {
 			}
 		}
 	}
+}
+
+// restoreWords is what the states of a restore are called.
+var restoreWords = map[string]string{
+	"differs": "differs from the backup", "same": "same as the backup", "missing": "not in the backup",
+	"restored": "restored", "failed": "failed",
+}
+
+// postBackup sends a backup zip to the server, to compare with what
+// the devices have or, with nodes, to write back to them.
+func (m *model) postBackup(path string, nodes []string) ([]server.RestoreResult, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, _ := form.CreateFormFile("file", filepath.Base(path))
+	part.Write(raw)
+	for _, n := range nodes {
+		form.WriteField("apply", "1")
+		form.WriteField("nodes", n)
+	}
+	form.Close()
+	req, err := http.NewRequestWithContext(m.ctx, "POST", m.c.base+"/api/restore", &body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	resp, err := m.c.hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Results []server.RestoreResult
+		Error   string
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("%s", resp.Status)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s", out.Error)
+	}
+	return out.Results, nil
+}
+
+func restoreLines(title string, results []server.RestoreResult) []line {
+	out := []line{{text: title, colour: head}}
+	var cells [][]string
+	var colours []colour
+	for _, r := range results {
+		what, c := restoreWords[r.Status], plain
+		switch r.Status {
+		case "failed":
+			what, c = "failed: "+r.Error, bad
+		case "restored":
+			c = good
+		case "same", "missing":
+			c = dim
+		}
+		cells, colours = append(cells, []string{r.Label, what}), append(colours, c)
+	}
+	h, text := table([]string{"Device", ""}, cells)
+	out = append(out, line{text: h, colour: dim})
+	for i, s := range text {
+		out = append(out, line{text: s, colour: colours[i]})
+	}
+	return out
+}
+
+// restore writes the startup config back from a backup zip on this
+// machine, to the devices that differ from it, after showing which
+// those are and asking.
+func (m *model) restore() {
+	m.ask("Restore. Backup file", "", false, func(path string) {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			return
+		}
+		var found []server.RestoreResult
+		m.do("Comparing the backup with the devices…", func() (err error) {
+			found, err = m.postBackup(path, nil)
+			return err
+		}, func(err error) {
+			m.note = ""
+			if err != nil {
+				m.fail(err)
+				return
+			}
+			var nodes []string
+			for _, r := range found {
+				if r.Status == "differs" {
+					nodes = append(nodes, r.ID)
+				}
+			}
+			m.show(restoreLines("Restore from "+filepath.Base(path), found), nil)
+			if len(nodes) == 0 {
+				m.say("No device differs from the backup, so there is nothing to restore.")
+				return
+			}
+			m.yes(fmt.Sprintf("Write the startup config back to the %d %s that %s? It takes effect at a restart.", len(nodes), plural(len(nodes), "device"), map[bool]string{true: "differs", false: "differ"}[len(nodes) == 1]), func(ok bool) {
+				if !ok {
+					return
+				}
+				var done []server.RestoreResult
+				m.do("Restoring…", func() (err error) {
+					done, err = m.postBackup(path, nodes)
+					return err
+				}, func(err error) {
+					m.note = ""
+					if err != nil {
+						m.fail(err)
+						return
+					}
+					m.show(restoreLines("Restored from "+filepath.Base(path), done), nil)
+					m.say("Only startup was written. The devices go on as they were until they restart.")
+					m.reload()
+				})
+			})
+		})
+	})
+	m.prompt.complete = completePath
 }
