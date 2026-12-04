@@ -314,7 +314,9 @@ func (s *Server) topology() Topology {
 	s.feed.mu.Unlock()
 	slices.Sort(followed)
 	state := ProjectState{s.proj.Name(), s.proj.Protected(), s.proj.Sealed()}
-	return Topology{topology.Build(devs), s.proj.Layout(), followed, locked, state}
+	g := topology.Build(devs)
+	s.namePorts(g)
+	return Topology{g, s.proj.Layout(), followed, locked, state}
 }
 
 func (s *Server) getTopology(w http.ResponseWriter, r *http.Request) {
@@ -628,4 +630,35 @@ func fail(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+// Interfaces gives the interfaces of this machine. Tests set it.
+var Interfaces = net.Interfaces
+
+// namePorts gives the ports of this machine their names. A computer
+// tells its neighbors the MAC address of the port, and a device does
+// not pass on the description it sends along, so the name is only
+// known here.
+func (s *Server) namePorts(g *topology.Graph) {
+	me := s.origin(g)
+	if len(me) == 0 {
+		return
+	}
+	ifs, err := Interfaces()
+	if err != nil {
+		return
+	}
+	names := map[string]string{}
+	for _, i := range ifs {
+		if len(i.HardwareAddr) > 0 {
+			names[i.HardwareAddr.String()] = i.Name
+		}
+	}
+	for i := range g.Links {
+		for _, e := range []*topology.End{&g.Links[i].A, &g.Links[i].B} {
+			if name := names[device.NormMAC(e.Port)]; name != "" && slices.Contains(me, e.Node) {
+				e.Port = name
+			}
+		}
+	}
 }
