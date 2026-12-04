@@ -273,6 +273,15 @@ func Build(devs []Device) *Graph {
 					continue
 				}
 			}
+			// An access point remembers a neighbor for as long as the
+			// neighbor said to, two minutes as a rule. A station that
+			// has moved to another access point would be on both until
+			// then. The list of stations is right at once.
+			if w := port(d.Info, nb.LocalPort); w != nil && w.Wifi != nil && w.Wifi.Mode == "access-point" {
+				if mac := device.NormMAC(nb.PortID); isMAC(mac) && !slices.ContainsFunc(w.Wifi.Peers, func(p device.WifiPeer) bool { return p.MAC == mac }) {
+					continue
+				}
+			}
 			if ok {
 				if peer != d.ID {
 					seen = append(seen, &sighting{d.ID, nb.LocalPort, peer, resolvePort(info[peer], nb.PortID), false})

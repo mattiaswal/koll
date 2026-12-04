@@ -379,3 +379,31 @@ func TestUnmanagedAddressOrder(t *testing.T) {
 	}
 	t.Fatal("nox is not on the map")
 }
+
+// A laptop that moves from one access point to another is still a
+// neighbor of the first for a while. It is a station of the second
+// only, and that is where its link is.
+func TestRoamedStation(t *testing.T) {
+	const laptop = "48:45:e6:da:62:4d"
+	ap := func(name, mac string, stations ...device.WifiPeer) topology.Device {
+		return topology.Device{ID: name, Info: &device.Info{
+			Hostname: name,
+			Interfaces: []device.Interface{{Name: "wifi1-home", MAC: mac, Wifi: &device.Wifi{
+				Mode: "access-point", SSID: "home", Peers: stations,
+			}}},
+			Neighbors: []device.Neighbor{
+				{LocalPort: "wifi1-home", ChassisID: "a8:2b:dd:11:44:db", PortID: laptop, SystemName: "tollan"},
+			},
+		}}
+	}
+	g := topology.Build([]topology.Device{
+		ap("jaffa", "02:00:00:00:01:10"),
+		ap("tauri", "02:00:00:00:02:10", device.WifiPeer{MAC: laptop, Radio: device.Radio{Signal: -74}}),
+	})
+	if len(g.Links) != 1 {
+		t.Fatalf("got %d links, want 1: %+v", len(g.Links), g.Links)
+	}
+	if l := g.Links[0]; l.A.Node != "tauri" && l.B.Node != "tauri" {
+		t.Errorf("the link is not to the access point the laptop is on: %+v", l)
+	}
+}
