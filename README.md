@@ -628,6 +628,7 @@ five minutes and shows that it is waiting. Pick a canary with a good
 connection: while Koll waits for the canary, nothing else happens.
 
 Koll sends the file to each device over RESTCONF, in pieces of 512 KiB.
+A file can be at most 1 GiB.
 The devices do not have to reach this machine, so it works through NAT
 and with a firewall here. A device holds the file in memory until it is
 installed, and needs that much free.

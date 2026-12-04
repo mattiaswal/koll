@@ -42,10 +42,12 @@ var (
 	upgradeReach       = 5 * time.Minute  // how long to keep trying a device that does not answer
 	upgradeRetryPause  = 10 * time.Second // between those tries
 	upgradePiece       = 512 * 1024       // the most a device takes of the file in one request
+	upgradeMax         = 1 << 30          // the largest file a device takes
 	// Infix takes ten requests a second from one user, after a burst
 	// of 200, and answers 429 to the rest. A software file is some 400
 	// pieces. They are sent a little slower than that, which leaves
-	// room for the other questions the tool has for the device.
+	// room for the other questions the tool has for the device, also
+	// when several files are sent after each other.
 	upgradePace = 125 * time.Millisecond
 )
 
@@ -307,6 +309,10 @@ func (s *Server) startUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u.parallel = min(max(u.parallel, 1), 16)
+	if st, err := os.Stat(u.path); err == nil && st.Size() > int64(upgradeMax) {
+		fail(w, http.StatusBadRequest, "the file is larger than 1 GiB, which is the most a device takes")
+		return
+	}
 	// A file for another type of device is turned away here. The
 	// devices would turn it away too, but only after all of it has been
 	// sent to them.
@@ -729,6 +735,10 @@ func (s *Server) upload(ctx context.Context, u *Upgrade, ud *UpgradeDevice, c *r
 		if answered && re.Status == http.StatusInternalServerError && off > 0 {
 			if again++; again > 10 {
 				return fmt.Errorf("the device and the tool lost step %d times: %w", again, err)
+			}
+			// Sending it again does not make it smaller.
+			if strings.Contains(re.Message, "too large") {
+				return err
 			}
 			if m := expectedOffset.FindStringSubmatch(re.Message); m != nil {
 				if want, e := strconv.ParseInt(m[1], 10, 64); e == nil && want != off && want <= size {
