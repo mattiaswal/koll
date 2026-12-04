@@ -2599,6 +2599,8 @@ $<HTMLFormElement>("#unlock-form").addEventListener("submit", async (e) => {
   await run(() => api.unlockProject(pass.value).catch((err) => { error = err; throw err; }));
   pass.value = "";
   if (error) failed.textContent = error instanceof Error ? error.message : String(error);
+  // The devices are read after the answer, and show as they have been.
+  else toast("The project is open. Reading the devices…");
 });
 
 $("#projpass").addEventListener("click", () => {

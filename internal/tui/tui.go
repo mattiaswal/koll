@@ -337,7 +337,7 @@ func (m *model) unlock() {
 				return
 			}
 			m.topo = t
-			m.note, m.noteBad = "The project is open.", false
+			m.note, m.noteBad = "The project is open. Reading the devices…", false
 			m.settle()
 		})
 	})

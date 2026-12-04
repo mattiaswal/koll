@@ -445,7 +445,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 }
 
 // unlockProject takes the project password and reads the devices with
-// the logins that it opens.
+// the logins that it opens. It does not wait for them. A network can
+// take a while to read, and the page has nothing to show for it until
+// then. Each device shows as it has been read.
 func (s *Server) unlockProject(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Password string `json:"password"`
@@ -463,15 +465,10 @@ func (s *Server) unlockProject(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, err.Error())
 		return
 	}
-	var wg sync.WaitGroup
 	for _, d := range got {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.probe(r.Context(), d)
-		}()
+		// The request is over long before the device has answered.
+		go s.probe(context.Background(), d)
 	}
-	wg.Wait()
 	s.changed()
 	reply(w, s.topology())
 }

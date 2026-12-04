@@ -95,7 +95,17 @@ func TestTheProjectPassword(t *testing.T) {
 	want(t, m, "a wrong password", "wrong project password. Press P to try again.")
 	typed(m, "\x1bPopen sesame\r")
 	wait(t, m)
-	want(t, m, "the project open", "The project is open.", "6 devices, 6 with alarms")
+	want(t, m, "the project open", "The project is open.")
+	// The devices are read after that, and show as they have been.
+	// The test has no stream from the server to tell it, so it asks.
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(text(m), "6 devices, 6 with alarms"); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the devices were not read:\n%s", text(m))
+		}
+		time.Sleep(20 * time.Millisecond)
+		m.reload()
+		wait(t, m)
+	}
 
 	// Without an answer the logins are asked for.
 	m = start()

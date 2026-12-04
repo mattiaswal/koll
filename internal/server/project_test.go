@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/mattiaswal/koll/internal/project"
 	"github.com/mattiaswal/koll/internal/server"
@@ -88,6 +89,22 @@ func TestProjectPassword(t *testing.T) {
 	call("/api/project/unlock", map[string]string{"password": "open sesame"}, 200)
 	if len(r.Locked) != 0 || r.Project.Sealed {
 		t.Fatalf("unlocked: locked %v, project %+v", r.Locked, r.Project)
+	}
+	// The devices are read after the answer. One that has not been
+	// read yet is known by its address only.
+	unread := func() (n int) {
+		for _, node := range r.Nodes {
+			if strings.Contains(node.Label, "127.0.0.1") {
+				n++
+			}
+		}
+		return n
+	}
+	for deadline := time.Now().Add(10 * time.Second); unread() > 0; call("/api/topology", nil, 200) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d devices not read with the saved logins", unread())
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	for _, node := range r.Nodes {
 		if node.Error != "" {
