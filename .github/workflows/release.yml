@@ -1,0 +1,40 @@
+# A tag that starts with v makes a release: the tests are run, and a
+# Debian package and a plain binary are built for each architecture.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The version of the package comes from git describe.
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Test
+        run: make test
+      - name: Build
+        run: |
+          maintainer=$(git log -1 --format='%an <%ae>')
+          for arch in amd64 arm64 armhf; do
+            make deb DEB_ARCH=$arch DEB_MAINTAINER="$maintainer"
+            cp build/deb/usr/bin/koll koll-linux-$arch
+          done
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes koll_*.deb koll-linux-*
