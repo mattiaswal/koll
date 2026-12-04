@@ -217,6 +217,7 @@ type model struct {
 	busy    int
 	prompt  *prompt
 	asked   bool // the login was asked for once by itself
+	opened  bool // and so was the project password
 
 	w, h int
 	// results come here from what runs beside the screen.
@@ -299,6 +300,13 @@ func (m *model) settle() {
 			}
 		}
 	}
+	// The project password comes first. It opens the logins that are
+	// saved, and what is left to ask for is the devices without one.
+	if m.topo.Project.Sealed && !m.opened && m.prompt == nil {
+		m.opened = true
+		m.unlock()
+		return
+	}
 	// A tool that has just started knows the devices but not the
 	// login. Ask once without being asked, as the page does.
 	if len(m.topo.Locked) > 0 && !m.asked && m.prompt == nil {
@@ -309,6 +317,81 @@ func (m *model) settle() {
 
 func (m *model) ask(label, value string, secret bool, done func(string)) {
 	m.prompt = &prompt{label: label, value: []rune(value), secret: secret, done: done}
+}
+
+// unlock asks for the project password and opens the saved logins with
+// it. Without an answer the logins are asked for as when there is no
+// project password.
+func (m *model) unlock() {
+	m.ask("Project password, or Enter to log in by hand", "", true, func(pass string) {
+		if pass == "" {
+			m.settle()
+			return
+		}
+		var t topo
+		m.do("Opening the project…", func() error {
+			return m.c.call(m.ctx, "POST", "/api/project/unlock", map[string]string{"password": pass}, &t)
+		}, func(err error) {
+			if err != nil {
+				m.note, m.noteBad = err.Error()+". Press P to try again.", true
+				return
+			}
+			m.topo = t
+			m.note, m.noteBad = "The project is open.", false
+			m.settle()
+		})
+	})
+}
+
+// password opens a project that is sealed, and else gives it a
+// password, another one, or none.
+func (m *model) password() {
+	p := m.topo.Project
+	if p.Name == "" {
+		m.note, m.noteBad = "This project is not kept in a file, so there is nowhere to save logins.", true
+		return
+	}
+	if p.Sealed {
+		m.unlock()
+		return
+	}
+	label := "New project password, to save the logins in the project file"
+	if p.Protected {
+		label = "New project password, or none to stop saving the logins"
+	}
+	set := func(pass, done string) {
+		var t topo
+		m.do("Saving…", func() error {
+			return m.c.call(m.ctx, "POST", "/api/project/password", map[string]string{"password": pass}, &t)
+		}, func(err error) {
+			if err != nil {
+				m.note, m.noteBad = err.Error(), true
+				return
+			}
+			m.topo = t
+			m.note, m.noteBad = done, false
+			m.settle()
+		})
+	}
+	m.ask(label, "", true, func(pass string) {
+		if pass == "" {
+			if p.Protected {
+				m.yes("Remove the project password? The logins are then asked for at every start.", func(ok bool) {
+					if ok {
+						set("", "The logins are no longer saved.")
+					}
+				})
+			}
+			return
+		}
+		m.ask("Once more", "", true, func(again string) {
+			if again != pass {
+				m.note, m.noteBad = "The two are not the same.", true
+				return
+			}
+			set(pass, "The logins are saved in the project file.")
+		})
+	})
 }
 
 func (m *model) login() {
@@ -460,6 +543,9 @@ func (m *model) press(k key) bool {
 		return true
 	case 'l':
 		m.login()
+		return true
+	case 'P':
+		m.password()
 		return true
 	case 'a':
 		m.add()
@@ -650,7 +736,7 @@ func (m *model) view() screen {
 	case m.open != "":
 		put(dim, "Esc back  c console  s save  d remove  port: x shelve  i address  - remove address")
 	default:
-		put(dim, "Enter open  r read  a add  l log in  s save  p ports  u upgrade  b backup  R restore  q quit")
+		put(dim, "Enter open  r read  a add  l log in  P project  s save  p ports  u upgrade  b backup  R restore  q quit")
 	}
 	return s
 }

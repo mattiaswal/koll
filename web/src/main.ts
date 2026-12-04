@@ -9,7 +9,7 @@ import * as api from "./api";
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-let topo: api.Topology = { nodes: [], links: [], nets: [], layout: {}, followed: [], locked: [] };
+let topo: api.Topology = { nodes: [], links: [], nets: [], layout: {}, followed: [], locked: [], project: { name: "", protected: false, sealed: false } };
 let selectedNet: string | null = null;
 
 // Alarms come worst first from the server.
@@ -2088,11 +2088,26 @@ $<HTMLFormElement>("#add").addEventListener("submit", async (e) => {
 // is tried on every device that needs it. It comes up by itself until
 // the user has said Later, after that from the button in the top bar.
 let loginLater = false;
+// The project password comes before that: it opens the logins that are
+// saved, and what is left to ask for is the devices it has none for.
+let unlockLater = false;
 function lockedLabels() {
   return topo.nodes.filter((n) => topo.locked.includes(n.id)).map((n) => n.label);
 }
 function askLogin() {
   const box = $<HTMLDialogElement>("#login-box");
+  const p = topo.project;
+  $("#project").textContent = p.name + (p.sealed ? " (locked)" : "");
+  $<HTMLButtonElement>("#projpass").disabled = p.name === "";
+  const unlock = $<HTMLDialogElement>("#unlock-box");
+  if (p.sealed && !unlockLater) {
+    if (!unlock.open) {
+      $("#unlock-error").textContent = "";
+      unlock.showModal();
+    }
+    return;
+  }
+  if (!p.sealed && unlock.open) unlock.close();
   const names = lockedLabels();
   const btn = $<HTMLButtonElement>("#login");
   btn.hidden = names.length === 0;
@@ -2106,7 +2121,8 @@ function askLogin() {
   const all = names.length === topo.nodes.filter((n) => n.managed).length;
   $("#login-what").textContent =
     (names.length === 1 ? `${names[0]} needs a login.` : all ? `The ${names.length} devices need a login.` : `${names.length} devices need a login: ${names.join(", ")}.`) +
-    (names.length === 1 ? " It" : " It is tried on all of them, and") + " is kept until Koll is stopped.";
+    (names.length === 1 ? " It" : " It is tried on all of them, and") +
+    (p.protected && !p.sealed ? " is saved in the project file, encrypted." : " is kept until Koll is stopped.");
   if (!box.open && !loginLater) openLogin();
 }
 function openLogin() {
@@ -2133,6 +2149,59 @@ $<HTMLFormElement>("#login-form").addEventListener("submit", async (e) => {
   if (error) failed.textContent = error instanceof Error ? error.message : String(error);
   else if (topo.locked.length === before) failed.textContent = before === 1 ? "The device did not take that login." : "No device took that login.";
   else if (topo.locked.length) failed.textContent = `Not taken by ${lockedLabels().join(", ")}. Try another login for ${topo.locked.length === 1 ? "it" : "them"}.`;
+});
+
+$("#unlock-later").addEventListener("click", () => $<HTMLDialogElement>("#unlock-box").close());
+$("#unlock-box").addEventListener("close", () => {
+  unlockLater = topo.project.sealed;
+  askLogin();
+});
+$<HTMLFormElement>("#unlock-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const pass = (e.target as HTMLFormElement).elements.namedItem("password") as HTMLInputElement;
+  const failed = $("#unlock-error");
+  failed.textContent = "";
+  let error: unknown;
+  await run(() => api.unlockProject(pass.value).catch((err) => { error = err; throw err; }));
+  pass.value = "";
+  if (error) failed.textContent = error instanceof Error ? error.message : String(error);
+});
+
+$("#projpass").addEventListener("click", () => {
+  const p = topo.project;
+  const form = $<HTMLFormElement>("#pass-form");
+  form.reset();
+  $("#pass-error").textContent = "";
+  $("#pass-what").textContent = p.sealed
+    ? "The project has a password that has not been given. A new one replaces it, and the logins that are saved under the old one are lost."
+    : p.protected
+      ? "The logins of the devices are saved in the project file, encrypted with the project password."
+      : "With a password, the logins of the devices are saved in the project file, encrypted with it. Koll then asks for this password when it is started, in place of the logins.";
+  $<HTMLButtonElement>("#pass-remove").hidden = !p.protected;
+  $<HTMLDialogElement>("#pass-box").showModal();
+});
+$("#pass-cancel").addEventListener("click", () => $<HTMLDialogElement>("#pass-box").close());
+async function setProjectPassword(password: string) {
+  const failed = $("#pass-error");
+  let error: unknown;
+  await run(() => api.setProjectPassword(password).catch((err) => { error = err; throw err; }));
+  if (error) failed.textContent = error instanceof Error ? error.message : String(error);
+  else {
+    $<HTMLDialogElement>("#pass-box").close();
+    showStatus(password ? "The logins are saved in the project file." : "The logins are no longer saved.");
+  }
+}
+$("#pass-remove").addEventListener("click", () => {
+  if (confirm("Remove the project password? The logins are taken out of the project file and are asked for at every start.")) setProjectPassword("");
+});
+$<HTMLFormElement>("#pass-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target as HTMLFormElement);
+  if (f.get("password") !== f.get("again")) {
+    $("#pass-error").textContent = "The two are not the same.";
+    return;
+  }
+  setProjectPassword(String(f.get("password")));
 });
 
 $("#refresh").addEventListener("click", () => run(api.refresh));

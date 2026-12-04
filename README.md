@@ -202,6 +202,7 @@ with its addresses, alarms and ports.
 | `r` | Read every device again. |
 | `a` | Add a device. |
 | `l` | Log in to the devices that need it. |
+| `P` | Give the project password, or set, change or remove it. |
 | `s` | Save to startup, on the open device or on all, after asking. |
 | `p` | List the unused ports, and switch them off after asking. |
 | `u` | Upgrade all devices of one type, or show the upgrade that runs. |
@@ -252,11 +253,25 @@ stops a web site from pointing its own name at your machine and reaching
 the UI through your browser that way.
 
 The project file holds the addresses of the devices and where they are
-on the map. It does not hold their users or passwords. Those are asked
-for in a login window when Koll has been started, and are kept in
-memory until it is stopped. A project file from an older version has
-them in clear text, and is written again without them the first time
-it is opened.
+on the map. Without a project password it does not hold their users or
+passwords. Those are asked for in a login window when Koll has been
+started, and are kept in memory until it is stopped. A project file from
+an older version has them in clear text, and is written again without
+them the first time it is opened.
+
+With a project password, set under Project in the top bar or with `P`
+in the terminal, the logins are saved in the project file. Koll then
+asks for the project password at start, in place of the logins. A login
+given later, for a new device or one whose password was changed, is
+saved as well.
+
+The logins are one block in the file, encrypted with AES-256-GCM under
+a key made from the password with Argon2id. The addresses and the map
+are not encrypted. The password itself is stored nowhere. If it is
+forgotten, set a new one: the saved logins are lost and are asked for
+once more, the rest of the project is as it was. Anyone who has the
+file can try passwords against it for as long as they like, so pick one
+that is not easy to guess.
 
 Device certificates are not verified, since they are usually self
 signed. The SSH host key of a device is stored the first time the

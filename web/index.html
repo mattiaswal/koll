@@ -10,6 +10,7 @@
 <body>
 <header>
   <h1>Koll</h1>
+  <span id="project" title="The project that is open"></span>
   <nav>
     <details class="menu">
       <summary>Configure</summary>
@@ -24,7 +25,13 @@
         <button id="save">Save to startup<small>On every device where running and startup differ</small></button>
         <button id="upgrade">Upgrade<small>Install new software on all devices of one type</small></button>
         <button id="backup">Backup<small>Download the startup config of every device as a zip</small></button>
-        <button id="restore">Restore<small>Write the startup config back from a backup</small></button>
+        <button id="restore">Restore<small>Write the config back from a backup</small></button>
+      </div>
+    </details>
+    <details class="menu">
+      <summary>Project</summary>
+      <div class="items">
+        <button id="projpass">Project password<small>Keep the logins of the devices in the project file, encrypted</small></button>
       </div>
     </details>
   </nav>
@@ -77,6 +84,32 @@
     <div class="row">
       <button class="primary">Log in</button>
       <button type="button" id="login-later">Later</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="unlock-box">
+  <form id="unlock-form">
+    <h2>Open the project</h2>
+    <p>The logins of the devices are in the project file, encrypted with the project password.</p>
+    <label>Project password<input name="password" type="password" autocomplete="off" required></label>
+    <p id="unlock-error" class="error"></p>
+    <div class="row">
+      <button class="primary">Open</button>
+      <button type="button" id="unlock-later">Later</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="pass-box">
+  <form id="pass-form">
+    <h2>Project password</h2>
+    <p id="pass-what"></p>
+    <label>New password<input name="password" type="password" autocomplete="new-password" required></label>
+    <label>Once more<input name="again" type="password" autocomplete="new-password" required></label>
+    <p id="pass-error" class="error"></p>
+    <div class="row">
+      <button class="primary">Set</button>
+      <button type="button" id="pass-remove">Remove the password</button>
+      <button type="button" id="pass-cancel">Cancel</button>
     </div>
   </form>
 </dialog>

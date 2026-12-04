@@ -47,6 +47,8 @@ header {
   padding: 6px 16px; background: var(--surface); border-bottom: 1px solid var(--line);
 }
 h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
+#project { color: var(--muted, inherit); opacity: .75; }
+#project:empty { display: none; }
 nav { display: flex; gap: 2px; }
 header .actions { display: flex; gap: 8px; margin-left: auto; }
 .menu { position: relative; }

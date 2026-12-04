@@ -132,6 +132,9 @@ export interface Topology {
   // The devices that need a login, since they have none or refused
   // the one they have.
   locked: string[];
+  // name is empty for a project that is not kept in a file. sealed is
+  // one whose password has not been given since Koll was started.
+  project: { name: string; protected: boolean; sealed: boolean };
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -294,6 +297,14 @@ export const saveLayout = (pos: Record<string, Pos>) => call<void>("PUT", "/api/
 // login tries a user and password on every device that needs a login.
 // Those that refuse are still in locked in the answer.
 export const login = (username: string, password: string) => call<Topology>("POST", "/api/login", { username, password });
+
+// unlockProject gives the project password, which opens the logins in
+// the project file.
+export const unlockProject = (password: string) => call<Topology>("POST", "/api/project/unlock", { password });
+
+// setProjectPassword gives the project a password or another one. An
+// empty one takes it away, and the logins out of the file.
+export const setProjectPassword = (password: string) => call<Topology>("POST", "/api/project/password", { password });
 
 export const addDevice = (d: { address: string; username?: string; password?: string; like?: string }) =>
   call<Topology>("POST", "/api/devices", d);

@@ -66,6 +66,8 @@ func New(proj *project.Project, ui fs.FS) *Server {
 	s.mux.HandleFunc("POST /api/refresh", s.refresh)
 	s.mux.HandleFunc("POST /api/devices", s.addDevice)
 	s.mux.HandleFunc("POST /api/login", s.login)
+	s.mux.HandleFunc("POST /api/project/unlock", s.unlockProject)
+	s.mux.HandleFunc("POST /api/project/password", s.setProjectPassword)
 	s.mux.HandleFunc("DELETE /api/devices/{id}", s.removeDevice)
 	s.mux.HandleFunc("PUT /api/layout", s.putLayout)
 	s.mux.HandleFunc("GET /api/console/{id}", s.console)
@@ -277,6 +279,19 @@ type Topology struct {
 	// as all of them when the tool has just started, and those that
 	// refused the one they have.
 	Locked []string `json:"locked"`
+	// Project says what the project is called and how its logins are
+	// kept.
+	Project ProjectState `json:"project"`
+}
+
+// ProjectState is the project as the user sees it. Name is empty for a
+// project that is not kept in a file, which can have no password.
+// Sealed is a project whose password has not been given since the
+// start, so that the logins in its file cannot be read yet.
+type ProjectState struct {
+	Name      string `json:"name"`
+	Protected bool   `json:"protected"`
+	Sealed    bool   `json:"sealed"`
 }
 
 func (s *Server) topology() Topology {
@@ -298,7 +313,8 @@ func (s *Server) topology() Topology {
 	}
 	s.feed.mu.Unlock()
 	slices.Sort(followed)
-	return Topology{topology.Build(devs), s.proj.Layout(), followed, locked}
+	state := ProjectState{s.proj.Name(), s.proj.Protected(), s.proj.Sealed()}
+	return Topology{topology.Build(devs), s.proj.Layout(), followed, locked, state}
 }
 
 func (s *Server) getTopology(w http.ResponseWriter, r *http.Request) {
@@ -372,8 +388,9 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 // login tries a user and password on every device that needs a login.
-// The devices are kept in the project file but their logins are not,
-// so this is how the tool gets them each time it is started. A device
+// The devices are kept in the project file. Their logins are only kept
+// there when the project has a password, so without one this is how
+// the tool gets them each time it is started. A device
 // that refuses is left as it was, to be asked for again. One that does
 // not answer at all gets the login, there is nothing to tell that it
 // is wrong.
@@ -424,6 +441,56 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	for _, d := range opened {
 		s.Spread(r.Context(), d)
 	}
+	reply(w, s.topology())
+}
+
+// unlockProject takes the project password and reads the devices with
+// the logins that it opens.
+func (s *Server) unlockProject(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	got, err := s.proj.Unlock(req.Password)
+	if errors.Is(err, project.ErrWrongPassword) {
+		fail(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if err != nil {
+		fail(w, http.StatusConflict, err.Error())
+		return
+	}
+	var wg sync.WaitGroup
+	for _, d := range got {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.probe(r.Context(), d)
+		}()
+	}
+	wg.Wait()
+	s.changed()
+	reply(w, s.topology())
+}
+
+// setProjectPassword gives the project a password, changes it, or with
+// an empty one takes it away.
+func (s *Server) setProjectPassword(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.proj.SetPassword(req.Password); err != nil {
+		fail(w, http.StatusConflict, err.Error())
+		return
+	}
+	s.changed()
 	reply(w, s.topology())
 }
 

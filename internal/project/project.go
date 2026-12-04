@@ -1,5 +1,6 @@
 // Package project holds the device inventory and map layout, and saves
-// them to a JSON file.
+// them to a JSON file. With a project password the logins of the
+// devices are saved there too, encrypted, see vault.go.
 package project
 
 import (
@@ -14,8 +15,9 @@ type Device struct {
 	ID      string `json:"id"`
 	Address string `json:"address"`
 	// Username and Password are what the user logged in with. They
-	// are kept in memory for as long as the tool runs and are never
-	// written to the file.
+	// are kept in memory for as long as the tool runs. They are
+	// written to the file only encrypted, and only when the project
+	// has a password.
 	Username  string `json:"-"`
 	Password  string `json:"-"`
 	VerifyTLS bool   `json:"verifyTls,omitempty"`
@@ -32,11 +34,18 @@ type Pos struct {
 type Project struct {
 	mu   sync.Mutex
 	path string // empty keeps the project in memory only
+	// key is what the logins are encrypted with, made from the
+	// project password. Nil for a project without one, and for one
+	// that has not been unlocked.
+	key []byte
 
 	data struct {
 		NextID  int            `json:"nextId"`
 		Devices []Device       `json:"devices"`
 		Layout  map[string]Pos `json:"layout,omitempty"`
+		// Logins is the logins of the devices, encrypted. It is
+		// there when the project has a password.
+		Logins *vault `json:"logins,omitempty"`
 	}
 }
 
@@ -75,6 +84,11 @@ func Open(path string) (*Project, error) {
 func (p *Project) save() error {
 	if p.path == "" {
 		return nil
+	}
+	if p.key != nil {
+		if err := p.seal(); err != nil {
+			return err
+		}
 	}
 	raw, err := json.MarshalIndent(&p.data, "", "  ")
 	if err != nil {
@@ -119,8 +133,9 @@ func (p *Project) Add(d Device) (Device, error) {
 	return d, p.save()
 }
 
-// SetLogin gives a device the login to use from now on.
-func (p *Project) SetLogin(id, username, password string) {
+// SetLogin gives a device the login to use from now on. It is saved
+// when the project has a password and is unlocked.
+func (p *Project) SetLogin(id, username, password string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for i := range p.data.Devices {
@@ -128,6 +143,10 @@ func (p *Project) SetLogin(id, username, password string) {
 			p.data.Devices[i].Username, p.data.Devices[i].Password = username, password
 		}
 	}
+	if p.key == nil {
+		return nil
+	}
+	return p.save()
 }
 
 // SetSSHHostKey records the SSH host key of a device.

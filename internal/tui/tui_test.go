@@ -53,6 +53,56 @@ func typed(m *model, s string) {
 	}
 }
 
+// A project with a password asks for that at the start, and it does
+// for all the devices. P sets the password.
+func TestTheProjectPassword(t *testing.T) {
+	project.KDFTime, project.KDFMemory = 1, 64
+	n := sim.Demo()
+	n.Start()
+	t.Cleanup(n.Close)
+	file := filepath.Join(t.TempDir(), "net.json")
+	start := func() *model {
+		proj, err := project.Open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(proj.Devices()) == 0 {
+			for _, d := range n.Devices {
+				proj.Add(project.Device{Address: d.Address(), Username: sim.User, Password: sim.Pass})
+			}
+		}
+		s := server.New(proj, fstest.MapFS{})
+		s.ProbeAll(t.Context())
+		web := httptest.NewServer(s)
+		t.Cleanup(web.Close)
+		m := newModel(context.Background(), web.URL)
+		m.w, m.h = 120, 40
+		m.fetch("Reading…", "GET", "/api/topology", nil)
+		wait(t, m)
+		return m
+	}
+	m := start()
+	typed(m, "Popen sesame\ropen sesam\r")
+	want(t, m, "passwords that differ", "The two are not the same.")
+	typed(m, "Popen sesame\ropen sesame\r")
+	wait(t, m)
+	want(t, m, "a password set", "The logins are saved in the project file.")
+
+	m = start()
+	want(t, m, "a start", "6 not logged in", "Project password, or Enter to log in by hand:")
+	typed(m, "wrong\r")
+	wait(t, m)
+	want(t, m, "a wrong password", "wrong project password. Press P to try again.")
+	typed(m, "\x1bPopen sesame\r")
+	wait(t, m)
+	want(t, m, "the project open", "The project is open.", "6 devices, 6 with alarms")
+
+	// Without an answer the logins are asked for.
+	m = start()
+	typed(m, "\r")
+	want(t, m, "no project password", "Log in to 6 devices. User: admin")
+}
+
 // The tool is started on a project that has the devices but no login.
 // It asks for the login, shows the devices, opens one, and saves a
 // config that is not in startup.
