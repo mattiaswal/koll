@@ -149,7 +149,7 @@ several, and start Koll with the one you want.
 |---|---|---|
 | `-listen` | `127.0.0.1:8080` | Where the UI is served. |
 | `-host` | | Host names the UI may be opened under, with commas between. |
-| `-project` | `network.json` | The project file. |
+| `-project` | `network.json` | The project file. With `-app` and `-tui` the default is in your config directory. |
 | `-watch` | `true` | Follow each device and show changes as they happen. |
 | `-app` | | Run as a program on the desktop, see below. |
 | `-browser` | | The browser `-app` shows its window with. |
@@ -187,7 +187,9 @@ browser.
 
 This shows the UI in the terminal Koll is started in, for where there is
 no desktop: over SSH, or on a console. It asks for the login the same
-way the page does.
+way the page does. The project file is the same one as with `-app`,
+unless `-project` names another, so the two show the same network. Do
+not run both on one project at a time, since each writes the file.
 
 There are four lists: the devices, the links between them, the alarms
 and the IP networks. Enter on a device, or on an alarm, opens the device

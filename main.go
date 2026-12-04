@@ -86,22 +86,24 @@ func main() {
 			return
 		}
 		said = say
-		// Nobody is in the directory a program is started from on
-		// the desktop, and nobody picks its port.
-		if !given["project"] && *file != "" {
-			dir, err := os.UserConfigDir()
-			if err != nil {
-				log.Fatal(err)
-			}
-			dir = filepath.Join(dir, "koll")
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				log.Fatal(err)
-			}
-			*file = filepath.Join(dir, "network.json")
-		}
+		// Nobody picks the port of a program on the desktop.
 		if !given["listen"] {
 			*listen = "127.0.0.1:0"
 		}
+	}
+	// Nobody is in the directory a program is started from on the
+	// desktop. The terminal UI has the same project as the window, so
+	// that the one shows the network of the other.
+	if (*app || *text) && !given["project"] && *file != "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			log.Fatal(err)
+		}
+		dir = filepath.Join(dir, "koll")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			log.Fatal(err)
+		}
+		*file = filepath.Join(dir, "network.json")
 	}
 	proj, err := project.Open(*file)
 	if err != nil {
