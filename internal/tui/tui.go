@@ -820,6 +820,7 @@ func Run(ctx context.Context, url string, log *Log) error {
 	if err != nil {
 		return err
 	}
+	defer escapes()()
 	// The other screen, so that what was on the terminal is there
 	// again after.
 	os.Stdout.WriteString("\x1b[?1049h\x1b[2J")
@@ -831,7 +832,7 @@ func Run(ctx context.Context, url string, log *Log) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	m := newModel(ctx, url)
-	m.w, m.h, _ = term.GetSize(fd)
+	m.w, m.h, _ = term.GetSize(int(os.Stdout.Fd()))
 	colours := os.Getenv("NO_COLOR") == ""
 
 	typed := make(chan []byte, 16)
@@ -866,7 +867,7 @@ func Run(ctx context.Context, url string, log *Log) error {
 			if id := m.console; id != "" {
 				m.console = ""
 				m.runConsole(id, fd, typed)
-				m.w, m.h, _ = term.GetSize(fd)
+				m.w, m.h, _ = term.GetSize(int(os.Stdout.Fd()))
 				os.Stdout.WriteString("\x1b[2J")
 			}
 		case fn := <-m.results:
@@ -887,7 +888,7 @@ func Run(ctx context.Context, url string, log *Log) error {
 				m.note, m.noteBad = s, false
 			}
 		case <-size.C:
-			if w, h, err := term.GetSize(fd); err == nil && (w != m.w || h != m.h) {
+			if w, h, err := term.GetSize(int(os.Stdout.Fd())); err == nil && (w != m.w || h != m.h) {
 				m.w, m.h = w, h
 				os.Stdout.WriteString("\x1b[2J")
 			}

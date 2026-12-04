@@ -105,6 +105,24 @@ first and is not checked in, so the build has to go through `make`.
 
 To try it without installing, `make` and then `./koll` is enough.
 
+### Windows
+
+A release has `koll-windows-amd64.exe`, which needs nothing installed.
+To build it yourself, on any system:
+
+    make web/dist
+    GOOS=windows GOARCH=amd64 go build -o koll.exe .
+
+Start it from a terminal as on Linux. `koll.exe -app` shows the window
+with Edge, which Windows has, or with Chrome, Chromium, Brave or
+Vivaldi when one of them is installed. `-tui` works in Windows
+Terminal and in the old console. The project file of those two is
+`koll\network.json` under `%AppData%`.
+
+Two things are not there on Windows. `-qemu` is for Linux. And a second
+`koll.exe -app` starts a second Koll instead of opening a window on the
+first, so do not start two on one project.
+
 ## Getting started
 
     koll

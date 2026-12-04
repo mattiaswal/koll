@@ -655,7 +655,7 @@ func (m *model) runConsole(id string, fd int, typed <-chan []byte) {
 		fmt.Fprintf(out, "\r\n"+format+" Press a key to go back.", a...)
 		<-typed
 	}
-	w, h, _ := term.GetSize(fd)
+	w, h, _ := term.GetSize(int(os.Stdout.Fd()))
 	ctx, stop := context.WithCancel(m.ctx)
 	defer stop()
 	ws, _, err := websocket.Dial(ctx, fmt.Sprintf("ws%s/api/console/%s?cols=%d&rows=%d", strings.TrimPrefix(m.c.base, "http"), url.PathEscape(id), w, h), nil)
@@ -698,7 +698,7 @@ func (m *model) runConsole(id string, fd int, typed <-chan []byte) {
 				return
 			}
 		case <-size.C:
-			if nw, nh, err := term.GetSize(fd); err == nil && (nw != w || nh != h) {
+			if nw, nh, err := term.GetSize(int(os.Stdout.Fd())); err == nil && (nw != w || nh != h) {
 				w, h = nw, nh
 				ws.Write(ctx, websocket.MessageText, []byte(fmt.Sprintf(`{"cols":%d,"rows":%d}`, w, h)))
 			}

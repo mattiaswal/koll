@@ -1,5 +1,6 @@
 # A tag that starts with v makes a release: the tests are run, and a
-# Debian package and a plain binary are built for each architecture.
+# Debian package and a plain binary are built for each architecture,
+# and a program for Windows.
 name: Release
 
 on:
@@ -34,7 +35,8 @@ jobs:
             make deb DEB_ARCH=$arch DEB_MAINTAINER="$maintainer"
             cp build/deb/usr/bin/koll koll-linux-$arch
           done
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o koll-windows-amd64.exe .
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes koll_*.deb koll-linux-*
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes koll_*.deb koll-linux-* koll-windows-*

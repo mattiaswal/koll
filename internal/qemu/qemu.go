@@ -32,7 +32,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/mattiaswal/koll/internal/restconf"
@@ -240,7 +239,7 @@ func Start(ctx context.Context, cfg Config) (*Lab, error) {
 		vm.cmd = exec.Command("qemu-system-x86_64", args...)
 		vm.cmd.Stdout, vm.cmd.Stderr = logf, logf
 		// The VMs must not outlive the tool, however it ends.
-		vm.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+		dieWithParent(vm.cmd)
 		err = vm.cmd.Start()
 		logf.Close()
 		if err != nil {
