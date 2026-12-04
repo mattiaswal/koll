@@ -9,24 +9,26 @@ import * as api from "./api";
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
+// The page is light or dark as the system is, until the user says
+// otherwise with the button in the top bar. That is remembered.
+let theme = "";
+try {
+  theme = localStorage.getItem("theme") ?? "";
+} catch {
+  // No storage, then it follows the system.
+}
+if (theme) document.documentElement.dataset.theme = theme;
+
 let topo: api.Topology = { nodes: [], links: [], nets: [], layout: {}, followed: [], locked: [], project: { name: "", protected: false, sealed: false } };
 let selectedNet: string | null = null;
 
 // Alarms come worst first from the server.
-const severe = (s?: string) => s === "critical" || s === "major";
 const alarmNodes = () => topo.nodes.filter((n) => n.info?.alarms?.length);
 
 function alarmClass(n: api.Node) {
   const worst = n.info?.alarms?.[0];
   if (!worst) return "";
   return ["critical", "major", "minor", "warning"].includes(worst.severity) ? `alarm-${worst.severity}` : "alarm-indeterminate";
-}
-
-// alarmLabel is the line under a device on the map that says it has
-// alarms.
-function alarmLabel(n: api.Node) {
-  const count = n.info?.alarms?.length ?? 0;
-  return count ? [`\u26a0 ${count} ${count === 1 ? "alarm" : "alarms"}`] : [];
 }
 
 // The map follows the network by itself. The server holds a stream open
@@ -200,12 +202,25 @@ const cy = cytoscape({
 let autoView = false;
 function fitView() {
   cy.resize();
-  cy.fit(undefined, 60);
-  if (cy.zoom() > 1) cy.zoom({ level: 1, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
+  // The panel lies over the right of the map when it has something.
+  // The network is shown in what is left.
+  const over = $("#panelwrap").offsetWidth;
+  const pad = 60, room = over && over < cy.width() - 300 ? over + 12 : 0;
+  const bb = cy.elements().boundingBox();
+  const w = cy.width() - room - 2 * pad, h = cy.height() - 2 * pad;
+  if (bb.w > 0 && bb.h > 0 && w > 0 && h > 0) {
+    const zoom = Math.max(cy.minZoom(), Math.min(w / bb.w, h / bb.h, 1));
+    cy.viewport({ zoom, pan: { x: pad + (w - zoom * bb.w) / 2 - zoom * bb.x1, y: pad + (h - zoom * bb.h) / 2 - zoom * bb.y1 } });
+  } else {
+    cy.fit(undefined, pad);
+    if (cy.zoom() > 1) cy.zoom({ level: 1, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
+  }
   autoView = true;
 }
 cy.on("scrollzoom pinchzoom dragpan", () => (autoView = false));
 new ResizeObserver(() => {
+  // Nothing to fit while another view is shown.
+  if ($("#map").offsetWidth === 0) return;
   if (autoView && cy.nodes().nonempty()) fitView();
   else cy.resize();
 }).observe($("#map"));
@@ -213,85 +228,122 @@ new ResizeObserver(() => {
 // For looking at the map from the browser console.
 Object.assign(window, { cy, crossings });
 
+// A neighbor that is not managed is drawn as what it seems to be. All
+// there is to go on is its name, and how many links it has.
+const hostShapes: Record<string, string> = {
+  pc: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  camera: '<rect x="2" y="7" width="13" height="10" rx="2"/><path d="M15 10.5l6-3.5v10l-6-3.5z"/>',
+  printer: '<path d="M7 8V3h10v5"/><rect x="4" y="8" width="16" height="9" rx="2"/><rect x="7" y="14" width="10" height="7"/>',
+  switch: '<rect x="2" y="8" width="20" height="8" rx="2"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/>',
+  radio: '<path d="M12 20v-8M8.5 8.5a5 5 0 017 0M5.5 5.5a9 9 0 0113 0"/><circle cx="12" cy="12" r="1"/>',
+  other: '<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M12 12h.01"/>',
+};
+function hostKind(n: api.Node, links: number) {
+  const name = n.label.toLowerCase();
+  if (links > 1) return "switch";
+  if (/cam|cctv|video/.test(name)) return "camera";
+  if (/print|prn/.test(name)) return "printer";
+  if (/(^|[^a-z])ap($|[^a-z])|wifi|wlan|radio/.test(name)) return "radio";
+  if (/pc|laptop|desktop|work|client|host/.test(name)) return "pc";
+  return "other";
+}
+const hostIcon = (kind: string) =>
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="-5 -5 34 34" fill="none" stroke="${css("--muted")}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${hostShapes[kind]}</svg>`,
+  );
+
+// A device is a tile with its name under it. What more there is to say
+// about it is said beside the tile: the number of alarms in a badge at
+// its corner, see makeBadges, and the rest when the pointer is on it.
+// Colour on the tile itself is kept for what must not be missed.
 function applyStyle() {
   cy.style([
     {
       selector: "node",
       style: {
         shape: "round-rectangle",
-        width: 56,
-        height: 34,
+        width: 54,
+        height: 40,
         label: "data(label)",
         "text-valign": "bottom",
-        "text-margin-y": 6,
+        "text-margin-y": 7,
         "text-wrap": "wrap",
-        "line-height": 1.25,
-        "font-size": 12,
+        "font-size": 13,
+        "font-weight": 600,
         color: css("--text"),
+        "text-background-color": css("--bg"),
+        "text-background-opacity": 0.8,
+        "text-background-padding": "2px",
+        "text-background-shape": "roundrectangle",
         "background-color": css("--surface"),
-        "border-width": 2,
-        "border-color": css("--ok"),
+        "border-width": 1.5,
+        "border-color": css("--muted"),
       },
     },
-    { selector: "node.error", style: { "border-color": css("--bad") } },
-    { selector: "node.unmanaged", style: { "border-color": css("--muted"), "border-style": "dashed" } },
-    { selector: "node.net", style: { "background-color": css("--ok") } },
-    { selector: "node.path", style: { "background-color": css("--accent"), "border-color": css("--accent") } },
-    { selector: "node:selected", style: { "border-color": css("--text"), "border-width": 4 } },
-    // An Infix device is drawn as Jack, the Infix penguin. The picture
-    // has its own outline, so what the border and fill say on other
-    // nodes is said with a glow behind it instead.
+    { selector: "node.error", style: { "border-color": css("--bad"), "border-width": 2.5 } },
+    {
+      selector: "node.unmanaged",
+      style: {
+        width: 38,
+        height: 30,
+        "border-width": 1,
+        "border-color": css("--line"),
+        "font-size": 11,
+        "font-weight": 400,
+        color: css("--muted"),
+        "background-fit": "contain",
+      },
+    },
+    ...(Object.keys(hostShapes).map((kind) => ({
+      selector: `node.host-${kind}`,
+      style: { "background-image": hostIcon(kind) },
+    })) as cytoscape.StylesheetJsonBlock[]),
+    // An Infix device is Jack, the Infix penguin, on the tile.
     {
       selector: "node.infix",
       style: {
-        shape: "rectangle",
-        width: 58,
-        height: 44,
+        width: 60,
+        height: 46,
         "background-image": jack,
         "background-fit": "contain",
+        // The picture has an outline of its own.
         "background-opacity": 0,
         "border-width": 0,
-        "underlay-padding": 7,
-        "underlay-shape": "round-rectangle",
-        // Clear of the glow.
-        "text-margin-y": 11,
       },
     },
-    // A device with alarms glows in the colour of its worst alarm.
-    // The glow is for alarms and nothing else. A picked network or a
-    // path would otherwise hide them, and a network stays picked long
-    // after the list it was picked in is out of sight.
-    ...(["indeterminate", "warning", "minor", "major", "critical"].map((sev) => ({
-      selector: `node.alarm-${sev}`,
+    // Only the worst kind of alarm colours the device itself. The
+    // others are in the badge.
+    {
+      selector: "node.alarm-critical",
       style: {
-        "underlay-color": css(`--sev-${sev}`),
-        "underlay-opacity": 0.6,
-        "underlay-padding": 9,
+        "underlay-color": css("--sev-critical"),
+        "underlay-opacity": 0.5,
+        "underlay-padding": 7,
         "underlay-shape": "round-rectangle",
+        "border-color": css("--sev-critical"),
+        "border-width": 2,
       },
-    })) as cytoscape.StylesheetJsonBlock[]),
-    { selector: "node.infix.error", style: { "underlay-color": css("--bad"), "underlay-opacity": 0.45 } },
+    },
     // The devices of a picked network, and those on the path of a VLAN
-    // that is being set up, get a ring outside the glow.
-    { selector: "node.infix.net", style: { "outline-width": 3, "outline-color": css("--ok"), "outline-offset": 12, "outline-opacity": 1 } },
-    { selector: "node.infix.path", style: { "outline-width": 4, "outline-color": css("--accent"), "outline-offset": 12, "outline-opacity": 1 } },
-    // Running config that is not saved to startup.
-    { selector: "node.unsaved", style: { "border-width": 3, "border-color": css("--warn"), "border-style": "dashed" } },
-    // A frame, so a selected device still shows its glow.
-    { selector: "node.infix:selected", style: { "border-width": 3, "border-color": css("--text") } },
+    // that is being set up, get a ring.
+    { selector: "node.net", style: { "outline-width": 3, "outline-color": css("--mark"), "outline-offset": 5, "outline-opacity": 1 } },
+    { selector: "node.path", style: { "outline-width": 4, "outline-color": css("--mark"), "outline-offset": 5, "outline-opacity": 1 } },
+    { selector: "node:selected", style: { "border-color": css("--accent"), "border-width": 3.5 } },
+    { selector: "node.infix.error", style: { "border-color": css("--bad"), "border-width": 3 } },
+    { selector: "node.infix:selected", style: { "border-color": css("--accent"), "border-width": 3.5 } },
     {
       selector: "edge",
       style: {
-        width: 2,
+        width: 1.6,
         "line-color": css("--muted"),
+        "line-opacity": 0.75,
         "curve-style": "bezier",
         label: "data(vlans)",
         "text-rotation": "autorotate",
         // A long list of VLANs wraps instead of asking for a long link.
         "text-wrap": "wrap",
         "text-max-width": `${labelWidth}px`,
-        "source-label": "data(aPort)",
-        "target-label": "data(bPort)",
         "source-text-offset": (e: cytoscape.EdgeSingular) => e.data("aOff") ?? portOffset,
         "target-text-offset": (e: cytoscape.EdgeSingular) => e.data("bOff") ?? portOffset,
         "font-size": 10,
@@ -299,18 +351,115 @@ function applyStyle() {
         "text-background-color": css("--bg"),
         "text-background-opacity": 1,
         "text-background-padding": "2px",
+        "text-background-shape": "roundrectangle",
       },
     },
-    { selector: "edge.wifi", style: { "line-style": "dotted", width: 3 } },
-    { selector: "edge.mismatch", style: { "line-color": css("--warn"), "line-style": "dashed", color: css("--warn") } },
+    // The names of the ports are many and small. They are there when
+    // the map is looked at from close, and at a picked device, see
+    // markPorts.
+    { selector: "edge.ports", style: { "source-label": "data(aPort)", "target-label": "data(bPort)" } },
+    { selector: "edge.wifi", style: { "line-style": "dotted", width: 2.5 } },
+    { selector: "edge.mismatch", style: { "line-color": css("--warn"), "line-style": "dashed", color: css("--warn"), "line-opacity": 1 } },
     // A picked link shows the ends that are left out to keep the map
     // readable, see shownPort.
-    { selector: "edge:selected", style: { width: 4, "line-color": css("--text"), "source-label": "data(aFull)", "target-label": "data(bFull)" } },
-    { selector: "edge.path", style: { width: 5, "line-color": css("--accent"), color: css("--text") } },
+    { selector: "edge:selected", style: { width: 3.5, "line-color": css("--accent"), "line-opacity": 1, "source-label": "data(aFull)", "target-label": "data(bFull)" } },
+    { selector: "edge.path", style: { width: 4.5, "line-color": css("--mark"), "line-opacity": 1, color: css("--text") } },
   ]);
 }
 applyStyle();
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyStyle);
+
+// markPorts decides which links show the names of their ports.
+const portZoom = 1.2;
+function markPorts() {
+  const near = cy.zoom() >= portZoom;
+  cy.batch(() => {
+    cy.edges().forEach((e) => void e.toggleClass("ports", near || e.connectedNodes(":selected").nonempty()));
+  });
+}
+let wasNear = false;
+cy.on("zoom", () => {
+  const near = cy.zoom() >= portZoom;
+  if (near !== wasNear) {
+    wasNear = near;
+    markPorts();
+  }
+});
+
+// The grid of dots behind the map moves and grows with it.
+function placeGrid() {
+  const p = cy.pan();
+  let step = 24 * cy.zoom();
+  while (step < 16) step *= 2;
+  const map = $("#map");
+  map.style.backgroundSize = `${step}px ${step}px`;
+  map.style.backgroundPosition = `${p.x}px ${p.y}px`;
+}
+cy.on("pan zoom", placeGrid);
+
+// The badges are not part of the drawing of the map. They lie over it,
+// and are moved to their devices each time the map is drawn. At the
+// upper corner is the number of alarms, in the colour of the worst. At
+// the lower is a dot for a running config that is not saved to startup.
+const badges: { id: string; el: HTMLElement; low: boolean }[] = [];
+function makeBadges() {
+  badges.length = 0;
+  for (const n of topo.nodes) {
+    const count = n.info?.alarms?.length ?? 0;
+    if (count) {
+      const b = el("span", count > 99 ? "99+" : String(count), "badge");
+      b.style.setProperty("--c", `var(--sev-${alarmClass(n).slice(6)})`);
+      badges.push({ id: n.id, el: b, low: false });
+    }
+    if (n.info?.config === "unsaved") {
+      const b = el("span", "", "badge dot");
+      b.style.setProperty("--c", "var(--warn)");
+      badges.push({ id: n.id, el: b, low: true });
+    }
+  }
+  $("#badges").replaceChildren(...badges.map((b) => b.el));
+  placeBadges();
+}
+function placeBadges() {
+  const scale = Math.max(0.5, Math.min(1, cy.zoom()));
+  for (const b of badges) {
+    const n = cy.getElementById(b.id);
+    if (n.empty()) continue;
+    const p = n.renderedPosition();
+    const x = p.x + n.renderedWidth() / 2, y = p.y + (b.low ? 1 : -1) * (n.renderedHeight() / 2);
+    b.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scale(${scale})`;
+  }
+}
+cy.on("render", placeBadges);
+
+// With the pointer on a device, what the map leaves out is shown
+// beside it.
+function showTip(n: api.Node, at: { x: number; y: number }) {
+  const tip = $("#tip");
+  tip.replaceChildren(el("b", n.label));
+  const addrs = netLabel(n.id);
+  if (addrs.length) tip.append(el("div", addrs.join("\n"), "mono"));
+  else if (n.address) tip.append(el("div", n.address, "mono"));
+  const i = n.info;
+  const model = [i?.vendor, i?.model].filter(Boolean).join(" ");
+  if (model) tip.append(el("div", model));
+  if (i?.software?.version) tip.append(el("div", i.software.version));
+  if (!n.managed) tip.append(el("div", "Not managed"));
+  if (n.error) tip.append(el("div", n.error, "error"));
+  const a = i?.alarms ?? [];
+  if (a.length) tip.append(el("div", `${a.length} ${a.length === 1 ? "alarm" : "alarms"}, worst ${a[0].severity}: ${a[0].text || a[0].type}`, `sev-${a[0].severity}`));
+  if (i?.config === "unsaved") tip.append(el("div", "Config not saved to startup", "warn"));
+  tip.hidden = false;
+  tip.style.whiteSpace = "pre-line";
+  const box = $("#mapwrap").getBoundingClientRect();
+  tip.style.left = `${Math.min(at.x + 18, box.width - tip.offsetWidth - 8)}px`;
+  tip.style.top = `${Math.min(at.y + 18, box.height - tip.offsetHeight - 8)}px`;
+}
+cy.on("mouseover", "node", (ev) => {
+  const n = topo.nodes.find((x) => x.id === ev.target.id());
+  if (n) showTip(n, ev.renderedPosition);
+});
+cy.on("mouseout pan zoom grab", () => ($("#tip").hidden = true));
 
 // shownPort is the name of a port as the map shows it at the end of a
 // link. A device that is not managed has no port name to show, only the
@@ -398,12 +547,11 @@ function render(t: api.Topology) {
     cy.add(
       t.nodes.map((n) => ({
         group: "nodes" as const,
-        data: { id: n.id, label: [n.label, ...netLabel(n.id), ...alarmLabel(n)].join("\n") },
+        data: { id: n.id, label: n.label },
         position: pos.get(n.id),
         classes: [
-          !n.managed ? "unmanaged" : n.error ? "error" : "",
+          !n.managed ? `unmanaged host-${hostKind(n, t.links.filter((l) => l.a.node === n.id || l.b.node === n.id).length)}` : n.error ? "error" : "",
           n.info?.driver === "infix" ? "infix" : "",
-          n.info?.config === "unsaved" ? "unsaved" : "",
           alarmClass(n),
         ].join(" "),
       })),
@@ -446,8 +594,11 @@ function render(t: api.Topology) {
   if (!topo.nets.some((n) => n.prefix === selectedNet)) selectedNet = null;
   markNet();
   markPath();
+  markPorts();
+  makeBadges();
+  placeGrid();
   renderPanel();
-  // The counts in the bar at the bottom follow what was just read.
+  // The counts in the top bar follow what was just read.
   showStatus();
 }
 
@@ -601,6 +752,7 @@ cy.on("select unselect", "node, edge", () => {
   const sel = cy.elements(":selected");
   selected = sel.length === 1 && sel[0].isNode() ? sel[0].id() : null;
   selectedLink = sel.length === 1 && sel[0].isEdge() ? sel[0].data("key") : null;
+  markPorts();
   renderPanel();
 });
 
@@ -613,7 +765,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: 
 
 function facts(rows: [string, string | undefined][]) {
   const dl = el("dl");
-  for (const [k, v] of rows) if (v) dl.append(el("dt", k), el("dd", v));
+  for (const [k, v] of rows) if (v) dl.append(el("dt", k), el("dd", v, /^(Address|MAC|Serial|Also seen on)$/.test(k) ? "mono" : undefined));
   return dl;
 }
 
@@ -939,43 +1091,153 @@ function renderLink(panel: HTMLElement, l: api.Link) {
 // renderNets is the overview shown with nothing selected: every IP
 // network and the devices on it. A click on a network marks its
 // devices on the map and lists their addresses.
-function renderNets(panel: HTMLElement) {
-  panel.append(el("p", "Select a device or a link on the map.", "hint"));
-
-  // Which devices have alarms, the ones with the worst first. A click
-  // goes to the device, where the alarms are listed.
-  const alarmed = alarmNodes().sort(
-    (a, b) => Number(severe(b.info!.alarms![0].severity)) - Number(severe(a.info!.alarms![0].severity)) || b.info!.alarms!.length - a.info!.alarms!.length,
-  );
-  if (alarmed.length) {
-    panel.append(el("h2", "Alarms"));
-    const table = el("table");
-    const head = el("tr");
-    head.append(el("th", "Device"), el("th", "Alarms"), el("th", "Worst"));
-    table.append(head);
-    for (const n of alarmed) {
-      const a = n.info!.alarms!;
-      const tr = el("tr", undefined, "pick");
-      tr.append(el("td", n.label), el("td", String(a.length)), el("td", `${a[0].severity}: ${a[0].text || a[0].type}`, `sev-${a[0].severity}`));
-      tr.onclick = () => {
-        cy.elements().unselect();
-        cy.getElementById(n.id).select();
-      };
-      table.append(tr);
-    }
-    panel.append(table);
+// The views. The map is one way to look at the network. The lists are
+// the others: every device, every alarm and every IP network, to sort
+// and to read. What is picked in a list is picked on the map too.
+type View = "map" | "devices" | "alarms" | "networks";
+let view: View = "map";
+function setView(v: View) {
+  view = v;
+  $("main").dataset.view = v;
+  // The view is in the address, so that a reload keeps it.
+  history.replaceState(null, "", v === "map" ? location.pathname : `#${v}`);
+  document.querySelectorAll<HTMLElement>("#rail .view").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
+  if (v === "map") {
+    cy.resize();
+    if (autoView) fitView();
   }
+  drawViews();
+}
+document.querySelectorAll<HTMLElement>("#rail .view").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view as View)));
 
-  panel.append(el("h2", "IP networks"));
+// goTo picks a device, on the map when that is where the user is or
+// asked to be.
+function goTo(id: string, onMap = false) {
+  if (onMap && view !== "map") setView("map");
+  cy.elements().unselect();
+  const n = cy.getElementById(id);
+  n.select();
+  if (view === "map" && n.nonempty()) {
+    autoView = false;
+    cy.animate({ center: { eles: n }, zoom: Math.max(cy.zoom(), 1) }, { duration: 250 });
+  }
+}
+
+const sevRank = (s?: string) => {
+  const i = ["critical", "major", "minor", "warning"].indexOf(s ?? "");
+  return i < 0 ? 4 : i;
+};
+function pill(text: string, colour: string) {
+  const p = el("span", text, "pill");
+  p.style.setProperty("--c", colour);
+  return p;
+}
+
+let devSort = { key: "Name", up: true };
+function drawDevices() {
+  const words = $<HTMLInputElement>("#dev-filter").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const state = (n: api.Node) => (topo.locked.includes(n.id) ? "not logged in" : n.error ? "unreachable" : "ok");
+  const cols: [string, (n: api.Node) => string | number][] = [
+    ["Name", (n) => n.label],
+    ["Address", (n) => n.address ?? ""],
+    ["Model", (n) => [n.info?.vendor, n.info?.model].filter(Boolean).join(" ")],
+    ["Software", (n) => n.info?.software?.version ?? ""],
+    ["Alarms", (n) => n.info?.alarms?.length ?? 0],
+    ["Config", (n) => (n.info?.config === "unsaved" ? "not saved" : n.info ? "saved" : "")],
+    ["State", state],
+  ];
+  const col = cols.find((c) => c[0] === devSort.key) ?? cols[0];
+  const rows = topo.nodes
+    .filter((n) => n.managed)
+    .filter((n) => {
+      const hay = cols.map((c) => String(c[1](n))).join(" ").toLowerCase();
+      return words.every((w) => hay.includes(w));
+    })
+    .sort((a, b) => {
+      const x = col[1](a), y = col[1](b);
+      const d = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
+      return (devSort.up ? d : -d) || a.label.localeCompare(b.label, undefined, { numeric: true });
+    });
+  const table = el("table");
+  const head = el("tr");
+  for (const [name] of cols) {
+    const th = el("th", name + (name === devSort.key ? (devSort.up ? " ↑" : " ↓") : ""), "sort");
+    th.onclick = () => {
+      // Numbers are most wanted with the largest first.
+      devSort = { key: name, up: devSort.key === name ? !devSort.up : name !== "Alarms" };
+      drawDevices();
+    };
+    head.append(th);
+  }
+  table.append(head);
+  for (const n of rows) {
+    const tr = el("tr", undefined, "pick" + (n.id === selected ? " open" : ""));
+    const a = n.info?.alarms ?? [];
+    const alarms = el("td");
+    if (a.length) alarms.append(pill(String(a.length), `var(--sev-${alarmClass(n).slice(6)})`));
+    const config = el("td");
+    if (n.info) config.append(n.info.config === "unsaved" ? pill("not saved", "var(--warn)") : el("span", "saved", "hint"));
+    const st = state(n);
+    const status = el("td");
+    status.append(st === "ok" ? pill("ok", "var(--ok)") : pill(st, st === "unreachable" ? "var(--bad)" : "var(--warn)"));
+    if (st === "unreachable") status.title = n.error ?? "";
+    tr.append(el("td", n.label), el("td", n.address ?? "", "mono"), el("td", String(cols[2][1](n))), el("td", n.info?.software?.version ?? ""), alarms, config, status);
+    tr.onclick = () => goTo(n.id);
+    tr.ondblclick = () => goTo(n.id, true);
+    table.append(tr);
+  }
+  const out = $("#devices-table");
+  out.replaceChildren(table);
+  if (rows.length === 0) out.append(el("p", words.length ? "No device fits that." : "No devices yet.", "hint"));
+}
+$("#dev-filter").addEventListener("input", drawDevices);
+
+function drawAlarms() {
+  const all = alarmNodes()
+    .flatMap((n) => n.info!.alarms!.map((a) => ({ n, a })))
+    .sort((x, y) => sevRank(x.a.severity) - sevRank(y.a.severity) || String(y.a.since ?? "").localeCompare(String(x.a.since ?? "")));
+  const count = $("#alarm-count");
+  count.hidden = all.length === 0;
+  count.textContent = String(all.length);
+  if (all.length) count.style.setProperty("--c", `var(--sev-${sevRank(all[0].a.severity) < 4 ? all[0].a.severity : "indeterminate"})`);
+  const out = $("#alarms-table");
+  if (all.length === 0) {
+    out.replaceChildren(el("p", "No alarms.", "hint"));
+    return;
+  }
+  const table = el("table");
+  const head = el("tr");
+  head.append(el("th", "Severity"), el("th", "Device"), el("th", "Alarm"), el("th", "Since"));
+  table.append(head);
+  for (const { n, a } of all) {
+    const tr = el("tr", undefined, "pick" + (n.id === selected ? " open" : ""));
+    const sev = el("td");
+    sev.append(pill(a.severity, `var(--sev-${sevRank(a.severity) < 4 ? a.severity : "indeterminate"})`));
+    const since = a.since ? new Date(a.since) : null;
+    tr.append(sev, el("td", n.label), el("td", a.text || `${a.type}${a.resource ? " on " + a.resource : ""}`), el("td", since && !isNaN(since.getTime()) ? since.toLocaleString() : "", "hint"));
+    tr.onclick = () => goTo(n.id);
+    tr.ondblclick = () => goTo(n.id, true);
+    table.append(tr);
+  }
+  out.replaceChildren(table);
+}
+
+function drawNetworks() {
+  const add = $("#networks-add");
+  add.replaceChildren();
   if (!net) {
-    const add = el("button", "New network on a VLAN");
-    add.onclick = () => {
+    const btn = el("button", "New network on a VLAN");
+    btn.onclick = () => {
       net = { vid: "", prefix: "", skip: new Set(), save: false };
       renderPanel();
     };
-    panel.append(add);
+    add.append(btn);
   }
-  if (topo.nets.length === 0) return;
+  const out = $("#networks-table");
+  if (topo.nets.length === 0) {
+    out.replaceChildren(el("p", "No device has an IP address yet.", "hint"));
+    return;
+  }
   const table = el("table");
   const head = el("tr");
   head.append(el("th", "Network"), el("th", "Devices"));
@@ -984,7 +1246,7 @@ function renderNets(panel: HTMLElement) {
     const open = n.prefix === selectedNet;
     const tr = el("tr", undefined, "pick" + (open ? " open" : ""));
     const names = [...new Set(n.members.map((m) => nodeLabel(m.node)))];
-    tr.append(el("td", n.prefix), el("td", open || names.length <= 3 ? names.join(", ") : `${names.length} devices`));
+    tr.append(el("td", n.prefix, "mono"), el("td", open || names.length <= 6 ? names.join(", ") : `${names.length} devices`));
     tr.onclick = () => {
       selectedNet = open ? null : n.prefix;
       markNet();
@@ -994,11 +1256,17 @@ function renderNets(panel: HTMLElement) {
     if (!open) continue;
     for (const m of n.members) {
       const sub = el("tr", undefined, "sub");
-      sub.append(el("td", m.address), el("td", `${nodeLabel(m.node)} ${m.port}`));
+      sub.append(el("td", m.address, "mono"), el("td", `${nodeLabel(m.node)} ${m.port}`));
       table.append(sub);
     }
   }
-  panel.append(table);
+  out.replaceChildren(table);
+}
+
+function drawViews() {
+  drawAlarms();
+  if (view === "devices") drawDevices();
+  if (view === "networks") drawNetworks();
 }
 
 // net is the IP network being put on a VLAN, or null. The switches that
@@ -1457,7 +1725,7 @@ function openUpgrade() {
     e.preventDefault();
     const nodes = types.get(type.value) ?? [];
     const who = canary.value ? `${nodes.length} devices, ${nodeLabel(canary.value)} first` : `all ${nodes.length} devices at once, with no canary`;
-    if (!confirm(`Install ${file.files?.[0]?.name} on ${who}? Each device restarts.`)) return;
+    if (!(await ask(`Install ${file.files?.[0]?.name} on ${who}? Each device restarts.`, "Install"))) return;
     error.textContent = "";
     start.disabled = true;
     start.textContent = "Uploading…";
@@ -1527,7 +1795,7 @@ function drawUpgrade() {
     const cancel = el("button", "Cancel the upgrade");
     cancel.type = "button";
     cancel.onclick = async () => {
-      if (!confirm("Cancel the upgrade? No device has restarted yet. What a device has installed is taken out of its boot order again.")) return;
+      if (!(await ask("Cancel the upgrade? No device has restarted yet. What a device has installed is taken out of its boot order again.", "Cancel the upgrade"))) return;
       cancel.disabled = true;
       try {
         upgradeJob = await api.cancelUpgrade();
@@ -1646,11 +1914,11 @@ function openRestore() {
       const nodes = boxes.filter((b) => b.checked).map((b) => b.value);
       if (nodes.length === 0 || !file.files?.[0]) return;
       const count = `${nodes.length} ${nodes.length === 1 ? "device" : "devices"}`;
-      const ask =
+      const question =
         dst === "startup"
           ? `Write the config from ${file.files[0].name} to startup on ${count}? It takes effect when a device restarts.`
           : `Write the config from ${file.files[0].name} to running on ${count}? It takes effect at once, the devices furthest away first. A device that is cut off gets back what it had with a restart.`;
-      if (!confirm(ask)) return;
+      if (!(await ask(question, `Restore to ${dst}`))) return;
       go.disabled = true;
       try {
         const r = await api.restore(file.files[0], dst, nodes);
@@ -1753,9 +2021,13 @@ function renderPanel() {
     panelStale = true;
     return;
   }
+  const had = $("#panel").childElementCount > 0;
   drawPanel();
   const w = $("#panel").offsetWidth;
   if (w > panelWidth) setPanelWidth(w);
+  // The map makes room for a panel that came or went, while the view
+  // is not the user's own.
+  if (view === "map" && autoView && had !== $("#panel").childElementCount > 0 && cy.nodes().nonempty()) fitView();
 }
 
 $("#grip").addEventListener("pointerdown", (down) => {
@@ -1779,7 +2051,26 @@ $("#grip").addEventListener("pointerdown", (down) => {
 function drawPanel() {
   const panel = $("#panel");
   panel.replaceChildren();
+  drawViews();
   $("#vlan").hidden = vlan !== null;
+  // What is picked can be put away, and found on the map from a list.
+  const title = (text: string, id?: string) => {
+    const t = el("div", undefined, "title");
+    const h = el("h2", text);
+    const side = el("span");
+    if (id && view !== "map") {
+      const show = el("button", "\u2316");
+      show.title = "Show on the map";
+      show.onclick = () => goTo(id, true);
+      side.append(show);
+    }
+    const close = el("button", "\u00d7");
+    close.title = "Put away";
+    close.onclick = () => cy.elements().unselect();
+    side.append(close);
+    t.append(h, side);
+    return t;
+  };
   if (net) panel.append(renderNet());
   if (addr) panel.append(renderAddr());
   if (unused) panel.append(renderUnused());
@@ -1787,14 +2078,15 @@ function drawPanel() {
   if (restoreBox) panel.append(restoreBox);
   if (vlan) panel.append(renderVlan());
   const link = topo.links.find((l) => linkKey(l) === selectedLink);
-  if (link) renderLink(panel, link);
-  const node = topo.nodes.find((n) => n.id === selected);
-  if (!node) {
-    if (!link) renderNets(panel);
-    return;
+  if (link) {
+    renderLink(panel, link);
+    const h = panel.querySelector(":scope > h2:last-of-type");
+    if (h) h.replaceWith(title(h.textContent ?? ""));
   }
+  const node = topo.nodes.find((n) => n.id === selected);
+  if (!node) return;
 
-  panel.append(el("h2", node.label));
+  panel.append(title(node.label, node.id));
 
   if (!node.managed) {
     const others = (node.addresses ?? []).slice(1);
@@ -1814,7 +2106,7 @@ function drawPanel() {
       btn.onclick = () => run(() => api.addDevice({ address: node.address!, like: via }));
       panel.append(btn);
     } else {
-      panel.append(el("p", "It sent no management address. Add it by address in the bar above."));
+      panel.append(el("p", "It sent no management address. Add it by address with Add device."));
     }
     return;
   }
@@ -1961,19 +2253,66 @@ function drawPanel() {
 
 const unsavedNodes = () => topo.nodes.filter((n) => n.info?.config === "unsaved");
 
-// showStatus is the summary in the bar at the bottom: how many devices, how many
-// that cannot be reached, and how many that would lose config on a
-// restart.
+// toast says something at the bottom of the page for a while. A click
+// puts it away.
+function toast(text: string, error = false) {
+  const t = el("div", text, "toast" + (error ? " error" : ""));
+  const gone = () => {
+    t.classList.add("out");
+    setTimeout(() => t.remove(), 250);
+  };
+  t.onclick = gone;
+  setTimeout(gone, error ? 12000 : 5000);
+  const box = $("#toasts");
+  box.append(t);
+  while (box.children.length > 4) box.firstElementChild!.remove();
+}
+
+// busy says in the top bar that something is under way, until it is
+// called with nothing.
+function busy(text?: string) {
+  const b = $("#busy");
+  b.hidden = !text;
+  b.textContent = text ?? "";
+}
+
+// showStatus draws the counts in the top bar: how many devices, how
+// many alarms, and how many devices that need something done. A count
+// leads to where that is. A note is said beside it.
 function showStatus(note?: string) {
-  const s = $("#status");
-  const bad = topo.nodes.filter((n) => n.error && !topo.locked.includes(n.id)).length;
+  const chip = (text: string, colour: string, go: () => void) => {
+    const c = el("button", text, "chip");
+    c.style.setProperty("--c", colour);
+    c.onclick = go;
+    return c;
+  };
+  const out: HTMLElement[] = [];
   const managed = topo.nodes.filter((n) => n.managed).length;
-  const unsaved = unsavedNodes().length;
-  s.className = "";
-  s.textContent = (note ? note + " " : "") + `${managed} devices` + (topo.locked.length ? `, ${topo.locked.length} not logged in` : "") + (bad ? `, ${bad} unreachable` : "");
-  if (unsaved) s.append(el("span", `, ${unsaved} with config not saved to startup`, "warn"));
+  if (managed) out.push(chip(`${managed} ${managed === 1 ? "device" : "devices"}`, "var(--ok)", () => setView("devices")));
   const alarmed = alarmNodes();
-  if (alarmed.length) s.append(el("span", `, ${alarmed.length} with alarms`, alarmed.some((n) => severe(n.info!.alarms![0].severity)) ? "error" : "warn"));
+  const alarms = alarmed.reduce((sum, n) => sum + n.info!.alarms!.length, 0);
+  if (alarms) {
+    const worst = alarmed.map((n) => n.info!.alarms![0].severity).sort((a, b) => sevRank(a) - sevRank(b))[0];
+    out.push(chip(`${alarms} ${alarms === 1 ? "alarm" : "alarms"}`, `var(--sev-${sevRank(worst) < 4 ? worst : "indeterminate"})`, () => setView("alarms")));
+  }
+  const unsaved = unsavedNodes().length;
+  if (unsaved) {
+    const c = chip(`${unsaved} not saved`, "var(--warn)", () => save(unsavedNodes()));
+    c.title = "Running config that is not in startup, and is lost at a restart. Press to save.";
+    out.push(c);
+  }
+  if (topo.locked.length) out.push(chip(`${topo.locked.length} not logged in`, "var(--warn)", () => openLogin()));
+  const bad = topo.nodes.filter((n) => n.error && !topo.locked.includes(n.id)).length;
+  if (bad) {
+    out.push(
+      chip(`${bad} unreachable`, "var(--bad)", () => {
+        devSort = { key: "State", up: false };
+        setView("devices");
+      }),
+    );
+  }
+  $("#chips").replaceChildren(...out);
+  if (note) toast(note);
 }
 
 // save copies running to startup on some devices, after asking.
@@ -1983,10 +2322,8 @@ async function save(nodes: api.Node[]) {
     return;
   }
   const names = nodes.map((n) => n.label).join(", ");
-  if (!confirm(`Save the running config to startup on ${nodes.length === 1 ? names : `${nodes.length} devices: ${names}`}?`)) return;
-  const s = $("#status");
-  s.className = "";
-  s.textContent = "Saving…";
+  if (!(await ask(`Save the running config to startup on ${nodes.length === 1 ? names : `${nodes.length} devices: ${names}`}?`, "Save"))) return;
+  busy("Saving…");
   try {
     const r = await api.saveConfig(nodes.map((n) => n.id));
     render(r.topology);
@@ -1999,14 +2336,24 @@ async function save(nodes: api.Node[]) {
     }
   } catch (e) {
     showError(e);
+  } finally {
+    busy();
   }
 }
 $("#save").addEventListener("click", () => save(unsavedNodes()));
 
 function showError(e: unknown) {
-  const s = $("#status");
-  s.textContent = e instanceof Error ? e.message : String(e);
-  s.className = "error";
+  toast(e instanceof Error ? e.message : String(e), true);
+}
+
+// ask puts a question that is answered with yes or no.
+function ask(text: string, yes = "OK"): Promise<boolean> {
+  const box = $<HTMLDialogElement>("#ask-box");
+  $("#ask-text").textContent = text;
+  $("#ask-yes").textContent = yes;
+  box.returnValue = "no";
+  box.showModal();
+  return new Promise((done) => box.addEventListener("close", () => done(box.returnValue === "yes"), { once: true }));
 }
 
 // run performs one API call that returns the new topology, with the
@@ -2019,32 +2366,119 @@ async function run(fn: () => Promise<api.Topology>) {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>("button")];
   const was = buttons.map((b) => b.disabled);
   buttons.forEach((b) => (b.disabled = true));
-  const s = $("#status");
-  s.className = "";
-  s.textContent = "Working…";
+  busy("Working…");
   working++;
   try {
     render(await fn());
-    showStatus();
   } catch (e) {
     showError(e);
   } finally {
     working--;
+    if (working === 0) busy();
     buttons.forEach((b, i) => (b.disabled = was[i]));
   }
 }
 
-// The menus of the top bar. One is open at a time, and it closes when
-// something in it is picked, or on a click or Escape anywhere else.
-const menus = [...document.querySelectorAll<HTMLDetailsElement>("details.menu")];
-for (const m of menus) {
-  m.addEventListener("toggle", () => {
-    if (m.open) menus.forEach((o) => o !== m && (o.open = false));
-  });
-  m.querySelector(".items")!.addEventListener("click", () => (m.open = false));
+// The buttons on the map.
+const zoomBy = (f: number) => {
+  autoView = false;
+  cy.animate({ zoom: { level: cy.zoom() * f, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } } }, { duration: 150 });
+};
+$("#zoom-in").addEventListener("click", () => zoomBy(1.35));
+$("#zoom-out").addEventListener("click", () => zoomBy(1 / 1.35));
+$("#zoom-fit").addEventListener("click", fitView);
+
+$("#theme").addEventListener("click", () => {
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  // The first press goes away from what the system has. The next goes
+  // back to following it.
+  theme = theme ? "" : dark ? "light" : "dark";
+  if (theme) document.documentElement.dataset.theme = theme;
+  else delete document.documentElement.dataset.theme;
+  try {
+    localStorage.setItem("theme", theme);
+  } catch {
+    // Then it lasts as long as the page.
+  }
+  applyStyle();
+});
+
+// Find a device by what is known of it: name, addresses, MAC, model.
+// Enter goes to the first hit.
+let hitAt = 0;
+function hits() {
+  const words = $<HTMLInputElement>("#search").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  return topo.nodes
+    .filter((n) => {
+      const i = n.info;
+      const hay = [n.label, n.address, ...(n.addresses ?? []), i?.chassisMac, i?.serial, i?.model, ...(i?.interfaces.flatMap((p) => p.addresses ?? []) ?? [])].filter(Boolean).join(" ").toLowerCase();
+      return words.every((w) => hay.includes(w));
+    })
+    .slice(0, 8);
 }
-document.addEventListener("click", (e) => menus.forEach((m) => !m.contains(e.target as Node) && (m.open = false)));
-document.addEventListener("keydown", (e) => e.key === "Escape" && menus.forEach((m) => (m.open = false)));
+function drawHits() {
+  const box = $("#hits");
+  const found = hits();
+  const empty = $<HTMLInputElement>("#search").value.trim() === "";
+  box.hidden = empty;
+  if (empty) return;
+  hitAt = Math.min(hitAt, Math.max(found.length - 1, 0));
+  box.replaceChildren(
+    ...found.map((n, i) => {
+      const b = el("button", undefined, i === hitAt ? "at" : "");
+      b.type = "button";
+      b.append(el("span", n.label), el("small", n.address ?? (n.managed ? "" : "not managed")));
+      // Before the field loses the focus, which closes the list.
+      b.onmousedown = (e) => {
+        e.preventDefault();
+        pickHit(n);
+      };
+      return b;
+    }),
+  );
+  if (found.length === 0) box.append(el("p", "Nothing found."));
+}
+function pickHit(n: api.Node) {
+  const s = $<HTMLInputElement>("#search");
+  s.value = "";
+  s.blur();
+  $("#hits").hidden = true;
+  goTo(n.id, true);
+}
+$("#search").addEventListener("input", () => {
+  hitAt = 0;
+  drawHits();
+});
+$("#search").addEventListener("focus", drawHits);
+$("#search").addEventListener("blur", () => ($("#hits").hidden = true));
+$("#search").addEventListener("keydown", (e) => {
+  const found = hits();
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    hitAt = (hitAt + (e.key === "ArrowDown" ? 1 : found.length - 1)) % Math.max(found.length, 1);
+    drawHits();
+    e.preventDefault();
+  } else if (e.key === "Enter" && found[hitAt]) {
+    pickHit(found[hitAt]);
+  } else if (e.key === "Escape") {
+    (e.target as HTMLInputElement).value = "";
+    (e.target as HTMLInputElement).blur();
+  }
+});
+
+// A few keys, for when nothing is being typed.
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
+  if ((e.target as HTMLElement).closest?.("input, textarea, select, #term")) return;
+  const views: Record<string, View> = { "1": "map", "2": "devices", "3": "alarms", "4": "networks" };
+  if (e.key === "/") $<HTMLInputElement>("#search").focus();
+  else if (e.key === "r") run(api.refresh);
+  else if (e.key === "a") openAdd();
+  else if (views[e.key]) setView(views[e.key]);
+  else if (e.key === "Escape") cy.elements().unselect();
+  else return;
+  e.preventDefault();
+});
 
 function openAdd() {
   const box = $<HTMLDialogElement>("#add-box");
@@ -2191,8 +2625,8 @@ async function setProjectPassword(password: string) {
     showStatus(password ? "The logins are saved in the project file." : "The logins are no longer saved.");
   }
 }
-$("#pass-remove").addEventListener("click", () => {
-  if (confirm("Remove the project password? The logins are taken out of the project file and are asked for at every start.")) setProjectPassword("");
+$("#pass-remove").addEventListener("click", async () => {
+  if (await ask("Remove the project password? The logins are taken out of the project file and are asked for at every start.", "Remove")) setProjectPassword("");
 });
 $<HTMLFormElement>("#pass-form").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -2208,10 +2642,8 @@ $("#refresh").addEventListener("click", () => run(api.refresh));
 $("#arrange").addEventListener("click", arrange);
 $<HTMLButtonElement>("#backup").addEventListener("click", async (e) => {
   const btn = e.currentTarget as HTMLButtonElement;
-  const s = $("#status");
   btn.disabled = true;
-  s.className = "";
-  s.textContent = "Reading startup config from every device…";
+  busy("Reading the startup config of every device…");
   try {
     const b = await api.backup();
     const a = el("a");
@@ -2220,11 +2652,11 @@ $<HTMLButtonElement>("#backup").addEventListener("click", async (e) => {
     a.click();
     URL.revokeObjectURL(a.href);
     const ok = b.devices - b.failed;
-    s.textContent = `Backed up ${ok} of ${b.devices} devices to ${b.name}` + (b.failed ? ". The failures are listed in backup.txt in the zip." : "");
-    if (b.failed) s.className = "error";
+    toast(`Backed up ${ok} of ${b.devices} devices to ${b.name}` + (b.failed ? ". The failures are listed in backup.txt in the zip." : ""), b.failed > 0);
   } catch (err) {
     showError(err);
   } finally {
+    busy();
     btn.disabled = false;
   }
 });
@@ -2233,4 +2665,5 @@ $("#vlan").addEventListener("click", () => {
   renderPanel();
 });
 
+setView((["devices", "alarms", "networks"] as View[]).find((v) => location.hash === `#${v}`) ?? "map");
 run(api.getTopology).then(listen);

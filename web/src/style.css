@@ -1,11 +1,20 @@
+/* The colours. One accent, taken from Jack, for what can be pressed and
+   what is picked in the page. What is marked on the map has a colour of
+   its own, so it is not taken for an alarm. The alarms have theirs. */
 :root {
-  color-scheme: light dark;
-  --bg: #f6f7f9;
+  color-scheme: light;
+  --bg: #f3f4f7;
   --surface: #ffffff;
-  --text: #1c2330;
-  --muted: #667085;
-  --line: #d5dae2;
-  --accent: #1f6feb;
+  --raised: #ffffff;
+  --hover: #eef0f4;
+  --text: #171c26;
+  --muted: #636d7e;
+  --line: #e0e4ea;
+  --dot: #d3d8e0;
+  --accent: #d9480f;
+  --accent-soft: #fdebe2;
+  --on-accent: #ffffff;
+  --mark: #1f6feb;
   --ok: #1a7f4b;
   --bad: #c62f2f;
   --warn: #9a6700;
@@ -13,89 +22,259 @@
   --sev-critical: #d1242f;
   --sev-major: #e36209;
   --sev-minor: #bf8700;
-  --sev-warning: #d4b106;
-  --sev-indeterminate: #8c959f;
-  font: 14px/1.4 system-ui, sans-serif;
+  --sev-warning: #a39100;
+  --sev-indeterminate: #7d8794;
+  --shadow: 0 1px 2px rgb(16 24 40 / .06), 0 8px 24px rgb(16 24 40 / .10);
+  --radius: 10px;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
+/* Dark, when the system is and the user has not said light, or when
+   the user has said dark. The two blocks hold the same. */
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #14181f;
-    --surface: #1c222c;
-    --text: #e4e8ee;
-    --muted: #94a0b3;
-    --line: #333c4a;
-    --accent: #6ea8ff;
-    --ok: #4cc38a;
-    --bad: #f47067;
-    --warn: #d4a72c;
-    --sev-critical: #ff6b6b;
-    --sev-major: #f0883e;
-    --sev-minor: #d4a72c;
-    --sev-warning: #e6d24c;
-    --sev-indeterminate: #94a0b3;
+  :root:not([data-theme=light]) {
+    color-scheme: dark;
+    --bg: #0f1318; --surface: #171c23; --raised: #1e242d; --hover: #232a35;
+    --text: #e6e9ee; --muted: #94a0b3; --line: #2a323e; --dot: #252c37;
+    --accent: #ff8a3d; --accent-soft: #3a2415; --on-accent: #1b1006; --mark: #6ea8ff;
+    --ok: #4cc38a; --bad: #f47067; --warn: #d4a72c;
+    --sev-critical: #ff6b6b; --sev-major: #f0883e; --sev-minor: #d4a72c; --sev-warning: #cdbd3c; --sev-indeterminate: #94a0b3;
+    --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 10px 28px rgb(0 0 0 / .45);
   }
 }
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --bg: #0f1318; --surface: #171c23; --raised: #1e242d; --hover: #232a35;
+  --text: #e6e9ee; --muted: #94a0b3; --line: #2a323e; --dot: #252c37;
+  --accent: #ff8a3d; --accent-soft: #3a2415; --on-accent: #1b1006; --mark: #6ea8ff;
+  --ok: #4cc38a; --bad: #f47067; --warn: #d4a72c;
+  --sev-critical: #ff6b6b; --sev-major: #f0883e; --sev-minor: #d4a72c; --sev-warning: #cdbd3c; --sev-indeterminate: #94a0b3;
+  --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 10px 28px rgb(0 0 0 / .45);
+}
+
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); }
+body { display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--text); }
+svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.mono { font-family: var(--mono); font-size: .93em; }
 
-/* The top bar: what the tool can do, in two menus, and to the right
-   the few things that are wanted all the time. What it has to say is
-   in the bar at the bottom. */
-header {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px;
-  padding: 6px 16px; background: var(--surface); border-bottom: 1px solid var(--line);
-}
-h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
-#project { color: var(--muted, inherit); opacity: .75; }
-#project:empty { display: none; }
-nav { display: flex; gap: 2px; }
-header .actions { display: flex; gap: 8px; margin-left: auto; }
-.menu { position: relative; }
-.menu summary { list-style: none; cursor: pointer; padding: 5px 10px; border-radius: 6px; user-select: none; }
-.menu summary::-webkit-details-marker { display: none; }
-.menu summary::after { content: "▾"; margin-left: 6px; color: var(--muted); }
-.menu summary:hover, .menu[open] summary { background: var(--bg); }
-.menu .items {
-  position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; width: max-content; max-width: 340px;
-  display: flex; flex-direction: column; padding: 6px;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .18);
-}
-.menu .items button { text-align: left; border: 0; background: none; padding: 7px 10px; border-radius: 6px; }
-.menu .items button[hidden] { display: none; }
-.menu .items button:hover:not(:disabled) { background: var(--bg); }
-.menu .items small { display: block; color: var(--muted); font-size: 12px; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.primary:hover { filter: brightness(1.1); }
-button.attention { border-color: var(--warn); color: var(--warn); }
-footer {
-  padding: 4px 16px; background: var(--surface); border-top: 1px solid var(--line);
-  font-size: 13px; min-height: 27px; overflow-wrap: anywhere;
-}
-form { display: flex; flex-wrap: wrap; gap: 6px; }
-input, button {
-  font: inherit; color: inherit; padding: 5px 9px;
-  background: var(--bg); border: 1px solid var(--line); border-radius: 5px;
+/* What can be typed in and pressed. */
+input, button, select {
+  font: inherit; color: inherit; padding: 6px 11px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  transition: background-color .15s, border-color .15s, box-shadow .15s, color .15s;
 }
 input { width: 150px; }
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 button { cursor: pointer; }
-button:hover { border-color: var(--accent); }
+button:hover:not(:disabled) { background: var(--hover); }
 button:disabled { opacity: .5; cursor: default; }
-#status { color: var(--muted); }
-#status.error { color: var(--bad); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+button.attention { border-color: var(--warn); color: var(--warn); }
+button.icon { padding: 6px; display: inline-flex; }
+form { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* The top bar: what the tool is, what to find, how things are, and the
+   few things that are wanted all the time. */
+header {
+  display: flex; align-items: center; gap: 10px 14px; z-index: 5;
+  padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--line);
+}
+#logo { width: 28px; height: 28px; }
+h1 { font-size: 17px; margin: 0 0 0 -6px; letter-spacing: .01em; }
+#project { color: var(--muted); padding: 2px 9px; border-radius: 999px; background: var(--hover); font-size: 13px; }
+#project:empty { display: none; }
+#find { position: relative; display: flex; align-items: center; margin-left: 8px; color: var(--muted); }
+#find > svg { position: absolute; left: 9px; width: 16px; height: 16px; pointer-events: none; }
+#search { width: 230px; padding-left: 31px; background: var(--bg); border-color: transparent; color: var(--text); }
+#search:focus { background: var(--surface); border-color: var(--line); }
+#hits {
+  position: absolute; top: calc(100% + 6px); left: 0; min-width: 100%; width: max-content; max-width: 420px; padding: 5px;
+  background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+}
+#hits button { display: flex; gap: 12px; justify-content: space-between; width: 100%; border: 0; background: none; text-align: left; color: var(--text); }
+#hits button.at, #hits button:hover { background: var(--hover); }
+#hits small { color: var(--muted); font-family: var(--mono); }
+#hits p { margin: 6px 10px; color: var(--muted); }
+#chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 13px;
+  background: var(--hover); border: 0; color: var(--text); white-space: nowrap;
+}
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c, var(--muted)); }
+button.chip:hover:not(:disabled) { background: var(--line); }
+header .actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+#busy { color: var(--muted); font-size: 13px; display: inline-flex; align-items: center; gap: 7px; }
+#busy::before {
+  content: ""; width: 13px; height: 13px; border-radius: 50%;
+  border: 2px solid var(--line); border-top-color: var(--accent); animation: spin .7s linear infinite;
+}
+#busy[hidden] { display: none; }
+@keyframes spin { to { transform: rotate(1turn); } }
 
 main { flex: 1; display: flex; min-height: 0; }
+
+/* The rail: where to look, and under that what can be done. */
+#rail {
+  flex: none; width: 214px; overflow-y: auto; padding: 10px 8px;
+  display: flex; flex-direction: column; gap: 2px;
+  background: var(--surface); border-right: 1px solid var(--line);
+}
+#rail h3 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 16px 10px 4px; }
+#rail button {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px;
+  border: 0; background: none; text-align: left; color: var(--text);
+}
+#rail button svg { color: var(--muted); }
+#rail button:hover:not(:disabled) { background: var(--hover); }
+#rail button[hidden] { display: none; }
+#rail button.view.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+#rail button.view.on svg { color: var(--accent); }
+#rail b {
+  margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; text-align: center;
+  font-size: 12px; font-weight: 600; color: #fff; background: var(--c, var(--muted));
+}
+
 #left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#mapwrap { flex: 1; min-height: 0; position: relative; }
-#map { position: absolute; inset: 0; }
+#stage { flex: 1; min-height: 0; position: relative; display: flex; }
+.pane { flex: 1; min-width: 0; display: none; }
+main[data-view=map] #mapwrap,
+main[data-view=devices] #devices-view,
+main[data-view=alarms] #alarms-view,
+main[data-view=networks] #networks-view { display: block; }
+
+/* The map, on a grid of dots that follows it. */
+#mapwrap { position: relative; overflow: hidden; }
+#map { position: absolute; inset: 0; background-image: radial-gradient(var(--dot) 1.2px, transparent 1.3px); background-size: 24px 24px; }
+#badges { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.badge {
+  position: absolute; left: 0; top: 0; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; line-height: 19px; text-align: center; color: #fff;
+  background: var(--c); box-shadow: 0 0 0 2px var(--bg); will-change: transform;
+}
+.badge.dot { min-width: 11px; width: 11px; height: 11px; padding: 0; }
+#tip {
+  position: absolute; z-index: 4; pointer-events: none; max-width: 300px; padding: 8px 11px;
+  background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); font-size: 13px;
+}
+#tip b { display: block; }
+#tip div { color: var(--muted); }
 /* What is done to the map is on the map. */
-#arrange { position: absolute; top: 12px; left: 12px; z-index: 2; background: var(--surface); }
+#arrange, #zoom { position: absolute; left: 12px; z-index: 2; box-shadow: var(--shadow); }
+#arrange { top: 12px; display: inline-flex; align-items: center; gap: 7px; }
+#arrange[hidden] { display: none; }
+#zoom { bottom: 12px; display: flex; flex-direction: column; border-radius: 8px; }
+#zoom button { border-radius: 0; margin-top: -1px; }
+#zoom button:first-child { border-radius: 8px 8px 0 0; margin-top: 0; }
+#zoom button:last-child { border-radius: 0 0 8px 8px; }
 #empty {
-  position: absolute; inset: 0; z-index: 3; margin: auto; width: 360px; max-width: calc(100% - 32px); height: max-content;
+  position: absolute; inset: 0; z-index: 3; margin: auto; width: 380px; max-width: calc(100% - 32px); height: max-content;
   text-align: center; color: var(--muted);
 }
-#empty h2 { font-size: 17px; margin: 0 0 6px; color: var(--text); }
-#empty p { margin: 0 0 14px; }
+#empty img { width: 84px; height: 84px; }
+#empty h2 { font-size: 18px; margin: 4px 0 6px; color: var(--text); }
+#empty p { margin: 0 0 16px; }
+
+/* The lists: the same network as on the map, to sort and to read. */
+.list { overflow: auto; padding: 18px 22px; }
+.listhead { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
+.listhead h2 { font-size: 18px; margin: 0; }
+.listhead input { width: 220px; }
+.list table { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); border-collapse: separate; border-spacing: 0; overflow: hidden; }
+.list th, .list td { padding: 9px 14px; }
+.list th { background: var(--surface); position: sticky; top: 0; cursor: default; user-select: none; white-space: nowrap; }
+.list th.sort { cursor: pointer; }
+.list th.sort:hover { color: var(--text); }
+.list tr:last-child td { border-bottom: 0; }
+.list tr.pick:hover td { background: var(--hover); color: inherit; }
+.list tr.open td { background: var(--accent-soft); color: inherit; }
+.list tr.sub td { background: var(--bg); padding-left: 28px; }
+.pill {
+  display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  color: var(--c, var(--muted)); background: color-mix(in srgb, var(--c, var(--muted)) 14%, transparent);
+}
+
+/* The panel: what is picked, and what is being done. On the map it lies
+   over the map and is only there when it has something. Beside a list
+   it stands next to it. It is as wide as its widest table needs, within
+   limits, and never narrower than it has been, see --panel-min, so that
+   it does not jump when the content gets narrower again. */
+#panelwrap { position: relative; display: flex; flex: none; max-width: 60vw; }
+#panelwrap:has(#panel:empty) { display: none; }
+main[data-view=map] #panelwrap {
+  position: absolute; top: 12px; right: 12px; bottom: 12px; z-index: 3; max-width: calc(100% - 24px);
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden;
+  animation: slide .16s ease-out;
+}
+main:not([data-view=map]) #panelwrap { border-left: 1px solid var(--line); }
+@keyframes slide { from { opacity: 0; transform: translateX(10px); } }
+#panel {
+  width: min-content; min-width: var(--panel-min, 420px); overflow: auto; padding: 16px 18px;
+  /* Room for the vertical scrollbar is always there. Otherwise it takes
+     its width from the content when it appears, and that brings a
+     horizontal one. */
+  scrollbar-gutter: stable;
+  background: var(--surface);
+}
+/* The edge of the panel, to drag. It is wider than it looks, so it is
+   easy to catch. */
+#grip { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; z-index: 2; cursor: col-resize; transition: background-color .15s; }
+#grip:hover, #grip.dragging { background: var(--accent); opacity: .5; }
+#panel h2 { font-size: 16px; margin: 0 0 10px; overflow-wrap: anywhere; }
+#panel h3 { font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin: 16px 0 4px; }
+#panel .error { color: var(--bad); overflow-wrap: anywhere; }
+#panel .title { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+#panel .title button { padding: 0 8px; border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1.3; }
+#panel .title button:hover { background: var(--hover); color: var(--text); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0 0 12px; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-variant-numeric: tabular-nums; }
+table.wide td, table.wide th { white-space: nowrap; }
+th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 500; font-size: 13px; }
+tr.warn td { color: var(--warn); }
+tr.pick { cursor: pointer; }
+tr.pick:hover td, tr.open td { color: var(--accent); }
+tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
+td button { padding: 1px 8px; border-radius: 6px; }
+
+/* Something that is being done has a box of its own in the panel. */
+#vlanbox, #netbox, #addrbox, #unusedbox, .filebox {
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 14px; background: var(--bg);
+}
+:is(#vlanbox, #netbox, #addrbox, #unusedbox, .filebox) h2 { margin-bottom: 6px; }
+:is(#vlanbox, #netbox, #addrbox) ul { margin: 0 0 6px; padding-left: 18px; }
+:is(#vlanbox, #netbox, #addrbox, #unusedbox, .filebox) p { margin: 6px 0; }
+:is(#vlanbox, #netbox, #addrbox, #unusedbox) .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+:is(#vlanbox, #netbox, #addrbox, #unusedbox) input[type=checkbox] { width: auto; }
+:is(#vlanbox, #netbox) input[type=number] { width: 110px; }
+#vlanbox label { display: block; margin-top: 8px; }
+#netbox label { display: block; }
+#addrbox label { display: block; margin-top: 6px; }
+#unusedbox td { vertical-align: top; overflow-wrap: anywhere; }
+.addrform { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.addrform input { flex: 1; min-width: 120px; }
+.filebox label { display: block; margin-top: 8px; color: var(--muted); }
+.filebox select, .filebox input[type=file] { display: block; width: 100%; margin-top: 2px; color: var(--text); }
+.filebox .row { display: flex; gap: 6px 10px; margin-top: 10px; }
+.filebox td { vertical-align: top; }
+.filebox input[type=checkbox] { width: auto; }
+.filebox progress { width: 100%; height: 6px; display: block; margin-top: 3px; accent-color: var(--accent); }
+.state-done { color: var(--ok); }
+.state-failed { color: var(--bad); }
+.state-skipped, .state-waiting { color: var(--muted); }
+.sev-critical { --c: var(--sev-critical); color: var(--sev-critical); }
+.sev-major { --c: var(--sev-major); color: var(--sev-major); }
+.sev-minor { --c: var(--sev-minor); color: var(--sev-minor); }
+.sev-warning { --c: var(--sev-warning); color: var(--sev-warning); }
+.sev-indeterminate { --c: var(--sev-indeterminate); color: var(--sev-indeterminate); }
+.hint { color: var(--muted); }
+.warn { color: var(--warn); overflow-wrap: anywhere; }
+.up { color: var(--ok); }
+.down { color: var(--muted); }
+
 #console { height: 42%; min-height: 160px; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 #console[hidden] { display: none; }
 #console-bar {
@@ -104,113 +283,48 @@ main { flex: 1; display: flex; min-height: 0; }
 }
 #console-bar button { padding: 2px 9px; }
 #term { flex: 1; min-height: 0; padding: 6px 0 0 8px; background: #000; }
-/* The edge between the map and the panel, to drag. It is wider than it
-   looks, so it is easy to catch. */
-#grip { flex: none; width: 7px; margin: 0 -3px; z-index: 2; cursor: col-resize; }
-#grip:hover, #grip.dragging { background: var(--accent); opacity: .5; }
-/* The panel is as wide as its widest table needs, within limits. Text
-   wraps to that width, it does not push it out. It is never narrower
-   than it has been, see --panel-min, so the map does not jump when the
-   content gets narrower again. */
-#panel {
-  width: min-content; min-width: var(--panel-min, 420px); max-width: 60vw; overflow: auto; padding: 14px 16px;
-  /* Room for the vertical scrollbar is always there. Otherwise it takes
-     its width from the content when it appears, and that brings a
-     horizontal one. */
-  scrollbar-gutter: stable;
-  background: var(--surface); border-left: 1px solid var(--line);
-}
-#panel:empty::before { content: "Select a device or a link on the map."; color: var(--muted); }
-#panel h2 { font-size: 15px; margin: 0 0 8px; overflow-wrap: anywhere; }
-#panel .error { color: var(--bad); overflow-wrap: anywhere; }
-dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 12px; }
-dt { color: var(--muted); }
-dd { margin: 0; overflow-wrap: anywhere; }
-table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-table.wide td, table.wide th { white-space: nowrap; }
-th, td { text-align: left; padding: 3px 6px 3px 0; border-bottom: 1px solid var(--line); }
-th { color: var(--muted); font-weight: 500; }
-#vlanbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
-#vlanbox h2 { margin-bottom: 6px; }
-#panel h3 { font-size: 14px; margin: 10px 0 2px; }
-tr.warn td { color: var(--warn); }
-tr.pick { cursor: pointer; }
-tr.pick:hover td, tr.open td { color: var(--accent); }
-tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
-#vlanbox ul { margin: 0 0 6px; padding-left: 18px; }
-#vlanbox p { margin: 4px 0; }
-#vlanbox input[type=number] { width: 90px; }
-#vlanbox input[type=checkbox] { width: auto; }
-#vlanbox label { display: block; margin-top: 8px; }
-#vlanbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
-#netbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
-#netbox h2 { margin-bottom: 6px; }
-#netbox h3 { font-size: 14px; margin: 10px 0 2px; }
-#netbox ul { margin: 0 0 6px; padding-left: 18px; }
-#netbox p { margin: 6px 0; }
-#netbox label { display: block; }
-#netbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
-#netbox input[type=checkbox] { width: auto; }
-#netbox input[type=number] { width: 90px; }
-#addrbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
-#addrbox h2 { margin-bottom: 6px; }
-#addrbox ul { margin: 0 0 6px; padding-left: 18px; }
-#addrbox p { margin: 6px 0; }
-#addrbox label { display: block; margin-top: 6px; }
-#addrbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
-#addrbox input[type=checkbox] { width: auto; }
-.addrform { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-.addrform select { font: inherit; color: inherit; padding: 5px 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
-.addrform input { flex: 1; min-width: 120px; }
-#unusedbox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
-#unusedbox h2 { margin-bottom: 6px; }
-#unusedbox p { margin: 6px 0; }
-#unusedbox td { vertical-align: top; overflow-wrap: anywhere; }
-#unusedbox .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
-#unusedbox input[type=checkbox] { width: auto; }
-.filebox { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
-.filebox h2 { margin-bottom: 6px; }
-.filebox label { display: block; margin-top: 8px; color: var(--muted); }
-.filebox select, .filebox input[type=file] {
-  display: block; width: 100%; margin-top: 2px; font: inherit; color: var(--text);
-  padding: 5px 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 5px;
-}
-.filebox .row { display: flex; gap: 6px 10px; margin-top: 10px; }
-.filebox p { margin: 6px 0; }
-.filebox td { vertical-align: top; }
-.filebox progress { width: 100%; height: 6px; display: block; margin-top: 3px; }
-.state-done { color: var(--ok); }
-.state-failed { color: var(--bad); }
-.state-skipped, .state-waiting { color: var(--muted); }
-#status .warn { margin-left: 4px; }
-.sev-critical { color: var(--sev-critical); }
-.sev-major { color: var(--sev-major); }
-.sev-minor { color: var(--sev-minor); }
-.sev-warning { color: var(--sev-warning); }
-.sev-indeterminate { color: var(--sev-indeterminate); }
-.hint { color: var(--muted); }
+
 dialog {
-  width: 380px; max-width: calc(100vw - 32px); padding: 16px 18px;
-  background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  width: 400px; max-width: calc(100vw - 32px); padding: 20px 22px;
+  background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
 }
-dialog::backdrop { background: rgb(0 0 0 / .45); }
+dialog[open] { animation: pop .16s ease-out; }
+@keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+dialog::backdrop { background: rgb(8 12 20 / .45); }
 dialog form { display: block; }
-dialog h2 { font-size: 16px; margin: 0 0 12px; }
+dialog h2 { font-size: 17px; margin: 0 0 12px; }
 dialog p { margin: 0 0 10px; overflow-wrap: anywhere; }
 dialog label { display: block; margin-bottom: 10px; color: var(--muted); font-size: 13px; }
-dialog label input { display: block; width: 100%; margin-top: 3px; font-size: 14px; color: var(--text); }
-dialog .row { display: flex; gap: 8px; margin-top: 14px; }
+dialog label input { display: block; width: 100%; margin-top: 3px; font-size: 14px; color: var(--text); background: var(--bg); }
+dialog .row { display: flex; gap: 8px; margin-top: 16px; }
 dialog .error { color: var(--bad); }
 dialog .error:empty { display: none; }
-.warn { color: var(--warn); overflow-wrap: anywhere; }
-td button { padding: 1px 7px; }
-.up { color: var(--ok); }
-.down { color: var(--muted); }
+#ask-text { white-space: pre-line; font-size: 15px; }
 
+/* What the tool has to say comes up at the bottom, and goes away. */
+#toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 50; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.toast {
+  pointer-events: auto; max-width: min(640px, calc(100vw - 32px)); padding: 9px 14px; border-radius: 10px; overflow-wrap: anywhere;
+  background: var(--text); color: var(--bg); box-shadow: var(--shadow); cursor: pointer; animation: rise .18s ease-out; transition: opacity .25s;
+}
+.toast.error { background: var(--bad); color: #fff; }
+.toast.out { opacity: 0; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+
+@media (max-width: 1000px) {
+  #rail { width: 54px; }
+  #rail span, #rail h3 { display: none; }
+  #rail b { position: absolute; top: 1px; right: 1px; min-width: 16px; padding: 0 4px; font-size: 10px; }
+  #rail button { position: relative; justify-content: center; }
+  #search { width: 150px; }
+}
 @media (max-width: 700px) {
-  main { flex-direction: column; }
-  #panel { width: auto; min-width: 0; max-width: none; max-height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
+  header { flex-wrap: wrap; }
+  #stage { flex-direction: column; }
+  main[data-view] #panelwrap { position: static; max-width: none; max-height: 50%; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
+  #panel { width: auto; min-width: 0; }
   #grip { display: none; }
 }
-#restorebox input[type=checkbox] { width: auto; }
-#restorebox td label { display: inline; margin: 0; color: var(--text); }
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}

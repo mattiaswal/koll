@@ -259,7 +259,7 @@ started, and are kept in memory until it is stopped. A project file from
 an older version has them in clear text, and is written again without
 them the first time it is opened.
 
-With a project password, set under Project in the top bar or with `P`
+With a project password, set under Project in the rail or with `P`
 in the terminal, the logins are saved in the project file. Koll then
 asks for the project password at start, in place of the logins. A login
 given later, for a new device or one whose password was changed, is
@@ -341,39 +341,54 @@ only found on real Infix, so what works here is not proof.
 
 ## The map
 
+The page has four views, picked in the rail to the left or with the
+keys `1` to `4`: the map, and lists of all devices, all alarms and all
+IP networks. The lists are the same network, to sort and to read. Under
+the views the rail has what can be done: Configure, Devices and Project.
+
+The top bar has a field to find a device by name, address or MAC (`/`),
+and counts of devices, alarms and devices that need something. A count
+leads to where that is. The button with the half moon switches between
+light and dark. Without it the page follows the system.
+
 Infix devices are drawn as Jack, the Infix penguin. Other managed
-devices are a plain box. A device that is only seen through a neighbor,
-such as a PC or a switch nobody has added, is a dashed box.
+devices are a plain tile. A device that is only seen through a neighbor,
+such as a PC or a switch nobody has added, is a smaller tile with a
+picture of what its name says it is.
+
+Under a device is its name. Hold the pointer on it for its addresses,
+model, software and worst alarm.
 
 The first time, the map is laid out with as few crossing links as
 Koll can find. After that every device stays where it is, and where
 you drag it. Arrange, in the corner of the map, lays the whole map out
-again.
-
-The side panel grows to fit what it shows and then stays that wide.
-Drag its edge to set the width yourself.
+again. The buttons in the lower corner zoom, and show the whole network.
 
 Click a device for its ports, addresses, software and alarms. Click a
-link for what each end reports. With nothing selected, the side panel
-lists the alarms and the IP networks.
+link for what each end reports. That is shown in a panel that lies over
+the right side of the map, and is gone when nothing is picked. The panel
+grows to fit what it shows and then stays that wide. Drag its edge to
+set the width yourself. In a list, a click picks the device and a double
+click shows it on the map.
 
-![The map with the alarms and IP networks of the whole network in the side panel](doc/map.png)
+![The map](doc/map.png)
 
 What the look of a device says:
 
 | | |
 |---|---|
-| Glow in red, orange, amber or yellow | It has alarms. The colour is the worst one: critical, major, minor, warning. |
-| Dashed frame | Its running config is not saved to startup. |
-| Blue | It is on the path of the VLAN you are setting up. |
-| Green | It is on the IP network you picked in the list. |
+| Number at the upper corner | How many alarms it has, in the colour of the worst one: critical, major, minor, warning. |
+| Red all around | It has a critical alarm. |
+| Dot at the lower corner | Its running config is not saved to startup. |
+| Red frame | It does not answer. |
+| Blue ring | It is on the path of the VLAN you are setting up, or on the IP network you picked in the list. |
 
 And a link:
 
 | | |
 |---|---|
 | Label | The VLANs it carries, and for wifi the network name and signal. |
-| At the ends | The port names. A device that is not managed has only the MAC address it was heard from, which is shown when the link is picked. |
+| At the ends | The port names, when the map is zoomed in, and on the links of a picked device. A device that is not managed has only the MAC address it was heard from, which is shown when the link is picked. |
 | Dotted | A wifi link. |
 | Dashed in the warning colour | Some VLAN does not get across it. |
 
@@ -403,7 +418,7 @@ shows in under a second on a network where the devices answer quickly.
 Koll asks for nothing on a timer, so a network where nothing happens is
 left alone.
 
-While you type in a field, have a menu open or drag a device, the page
+While you type in a field or drag a device, the page
 holds back what is new until you are done.
 
 This needs a device that serves the streams and reports changes to its
@@ -418,7 +433,7 @@ silent, since a quiet stream is normal.
 
 ## VLAN between two ends
 
-Pick New VLAN in the Configure menu and click the two ends, then give a
+Pick New VLAN under Configure and click the two ends, then give a
 VLAN ID.
 
 An end is either a host on the map, where Koll knows which switch
@@ -555,7 +570,7 @@ Every time the devices are read, the running config of each is compared
 with its startup config. A device where they differ would lose something
 on a restart.
 
-Save to startup in the Devices menu saves on every such device, after listing
+Save to startup under Devices saves on every such device, after listing
 them. The button in a device's panel saves on that one. The "Save to
 startup" tick boxes on the changes Koll makes do the same right away.
 
