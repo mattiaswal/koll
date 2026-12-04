@@ -1574,6 +1574,11 @@ function openRestore() {
   file.accept = ".zip";
   const l = el("label", "Backup file");
   l.append(file);
+  const to = el("select");
+  to.append(new Option("Running, takes effect at once", "running"), new Option("Startup, takes effect at a restart", "startup"));
+  const tl = el("label", "Restore to");
+  tl.append(to);
+  const where = () => to.value as "startup" | "running";
   const compare = el("button", "Compare");
   const close = el("button", "Close");
   close.type = "button";
@@ -1585,8 +1590,9 @@ function openRestore() {
   row.append(compare, close);
   const note = el("p", "The backup is first compared with what the devices have. Nothing is written until you say which devices to restore.", "hint");
   const out = el("div");
-  form.append(l, note, row);
+  form.append(l, tl, note, row);
   box.append(form, out);
+  to.onchange = () => out.replaceChildren();
 
   const word: Record<api.RestoreResult["status"], string> = {
     differs: "differs from the backup",
@@ -1622,22 +1628,32 @@ function openRestore() {
     out.append(table);
     if (!pick) {
       if (results.some((r) => r.status === "restored"))
-        out.append(el("p", "Only startup was written. The devices go on as they were until they restart. Until then they show as not saved, and Save to startup would write the config they run over what was restored.", "warn"));
+        out.append(
+          where() === "startup"
+            ? el("p", "Only startup was written. The devices go on as they were until they restart. Until then they show as not saved, and Save to startup would write the config they run over what was restored.", "warn")
+            : el("p", "Running was written and is in effect. Startup is as it was, so a restart undoes the restore. Use Save to startup to keep it.", "warn"),
+        );
       return;
     }
     if (!results.some((r) => r.status === "differs")) {
       out.append(el("p", "No device differs from the backup, so there is nothing to restore.", "hint"));
       return;
     }
-    const go = el("button", "Restore to startup");
+    const dst = where();
+    const go = el("button", `Restore to ${dst}`);
     go.type = "button";
     go.onclick = async () => {
       const nodes = boxes.filter((b) => b.checked).map((b) => b.value);
       if (nodes.length === 0 || !file.files?.[0]) return;
-      if (!confirm(`Write the startup config from ${file.files[0].name} to ${nodes.length} ${nodes.length === 1 ? "device" : "devices"}? It takes effect when a device restarts.`)) return;
+      const count = `${nodes.length} ${nodes.length === 1 ? "device" : "devices"}`;
+      const ask =
+        dst === "startup"
+          ? `Write the config from ${file.files[0].name} to startup on ${count}? It takes effect when a device restarts.`
+          : `Write the config from ${file.files[0].name} to running on ${count}? It takes effect at once, the devices furthest away first. A device that is cut off gets back what it had with a restart.`;
+      if (!confirm(ask)) return;
       go.disabled = true;
       try {
-        const r = await api.restore(file.files[0], nodes);
+        const r = await api.restore(file.files[0], dst, nodes);
         show(r.results, false);
         if (r.topology) render(r.topology);
       } catch (err) {
@@ -1651,9 +1667,9 @@ function openRestore() {
     e.preventDefault();
     if (!file.files?.[0]) return;
     compare.disabled = true;
-    out.replaceChildren(el("p", "Reading the startup config of every device…", "hint"));
+    out.replaceChildren(el("p", `Reading the ${where()} config of every device…`, "hint"));
     try {
-      show((await api.restore(file.files[0])).results, true);
+      show((await api.restore(file.files[0], where())).results, true);
     } catch (err) {
       out.replaceChildren(el("p", err instanceof Error ? err.message : String(err), "error"));
     }

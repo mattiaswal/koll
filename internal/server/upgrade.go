@@ -582,13 +582,10 @@ func (s *Server) origin(g *topology.Graph) []string {
 	return out
 }
 
-// restartOrder puts the devices in tiers by how many links they are
-// from this machine, the furthest first. Devices in one tier can be
-// restarted at the same time. When this machine is not on the map, or a
-// device is not connected to it there, nothing is known about what is
-// behind what, and those devices go in the first tier. A restart that
-// then does not get through is asked for again, see awaitRestart.
-func (s *Server) restartOrder(devs []*UpgradeDevice) [][]*UpgradeDevice {
+// distances is how many links each node on the map is from this
+// machine. A node that is not connected to it there is left out, and
+// so is every node when this machine is not on the map.
+func (s *Server) distances() map[string]int {
 	g := s.topology().Graph
 	dist := map[string]int{}
 	queue := s.origin(g)
@@ -613,6 +610,17 @@ func (s *Server) restartOrder(devs []*UpgradeDevice) [][]*UpgradeDevice {
 			queue = append(queue, next)
 		}
 	}
+	return dist
+}
+
+// restartOrder puts the devices in tiers by how many links they are
+// from this machine, the furthest first. Devices in one tier can be
+// restarted at the same time. When this machine is not on the map, or a
+// device is not connected to it there, nothing is known about what is
+// behind what, and those devices go in the first tier. A restart that
+// then does not get through is asked for again, see awaitRestart.
+func (s *Server) restartOrder(devs []*UpgradeDevice) [][]*UpgradeDevice {
+	dist := s.distances()
 	const unknown = 1 << 30
 	by := map[int][]*UpgradeDevice{}
 	var keys []int

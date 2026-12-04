@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mattiaswal/koll/internal/project"
 	"github.com/mattiaswal/koll/internal/restconf"
 )
 
@@ -76,17 +78,22 @@ func sameJSON(a, b []byte) bool {
 }
 
 // restore takes a zip made by backup and writes the configs in it back
-// to the startup datastore of the devices they came from. It is a
-// multipart form with the zip as file. Without more, nothing is
-// written: the answer says which devices the backup has a file for and
-// whether it differs from what the device has. With apply set, the
-// devices named in nodes are written to.
+// to the devices they came from. It is a multipart form with the zip as
+// file. Without more, nothing is written: the answer says which devices
+// the backup has a file for and whether it differs from what the device
+// has. With apply set, the devices named in nodes are written to.
 //
 // A device is matched to its file by its address, as listed in the
-// backup, and else by its hostname. Only startup is written. Running is
-// left alone, so nothing changes until the device restarts, and a
-// config that would cut the device off does not do so under the user's
-// feet.
+// backup, and else by its hostname.
+//
+// The field to names the datastore, startup or running. Startup, which
+// it is without the field, changes nothing until the device restarts.
+// Running takes effect at once, and a device that is cut off by it gets
+// what it had back with a restart, as startup is left alone.
+//
+// The devices furthest from this machine are written to first, so that
+// one that goes away does not take the ones behind it along before
+// they have had theirs.
 func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, restoreMax)
 	if err := r.ParseMultipartForm(restoreMax); err != nil {
@@ -109,12 +116,27 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "that is not a backup made here: "+err.Error())
 		return
 	}
+	to := r.FormValue("to")
+	if to == "" {
+		to = "startup"
+	}
+	if to != "startup" && to != "running" {
+		fail(w, http.StatusBadRequest, "a backup is restored to startup or to running")
+		return
+	}
 	apply := r.FormValue("apply") != ""
 	nodes := r.Form["nodes"]
 
 	devs := s.proj.Devices()
 	results := make([]RestoreResult, 0, len(devs))
-	var wg sync.WaitGroup
+	type job struct {
+		d    project.Device
+		res  *RestoreResult
+		data []byte
+	}
+	const unknown = 1 << 30
+	dist := s.distances()
+	tiers := map[int][]job{}
 	for _, d := range devs {
 		if apply && !slices.Contains(nodes, d.ID) {
 			continue
@@ -138,31 +160,47 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 			res.Status, res.Error = "failed", "the file is not JSON"
 			continue
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ctx, cancel := context.WithTimeout(writing(r), 40*time.Second)
-			defer cancel()
-			c := restconf.New(d.Address, d.Username, d.Password, d.VerifyTLS)
-			if apply {
-				res.Status = "restored"
-				if err := c.Put(ctx, "/ds/ietf-datastores:startup", json.RawMessage(data)); err != nil {
-					res.Status, res.Error = "failed", err.Error()
-				}
-				return
+		// Comparing only reads, so that is done on all at once.
+		k := 0
+		if apply {
+			var ok bool
+			if k, ok = dist[d.ID]; !ok {
+				k = unknown
 			}
-			now, err := c.Datastore(ctx, "startup")
-			switch {
-			case err != nil:
-				res.Status, res.Error = "failed", err.Error()
-			case sameJSON(now, data):
-				res.Status = "same"
-			default:
-				res.Status = "differs"
-			}
-		}()
+		}
+		tiers[k] = append(tiers[k], job{d, res, data})
 	}
-	wg.Wait()
+	keys := slices.Sorted(maps.Keys(tiers))
+	slices.Reverse(keys)
+	for _, k := range keys {
+		var wg sync.WaitGroup
+		for _, j := range tiers[k] {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ctx, cancel := context.WithTimeout(writing(r), 40*time.Second)
+				defer cancel()
+				c := restconf.New(j.d.Address, j.d.Username, j.d.Password, j.d.VerifyTLS)
+				if apply {
+					j.res.Status = "restored"
+					if err := c.Put(ctx, "/ds/ietf-datastores:"+to, json.RawMessage(j.data)); err != nil {
+						j.res.Status, j.res.Error = "failed", err.Error()
+					}
+					return
+				}
+				now, err := c.Datastore(ctx, to)
+				switch {
+				case err != nil:
+					j.res.Status, j.res.Error = "failed", err.Error()
+				case sameJSON(now, j.data):
+					j.res.Status = "same"
+				default:
+					j.res.Status = "differs"
+				}
+			}()
+		}
+		wg.Wait()
+	}
 	if !apply {
 		reply(w, map[string]any{"results": results})
 		return

@@ -663,8 +663,9 @@ var restoreWords = map[string]string{
 }
 
 // postBackup sends a backup zip to the server, to compare with what
-// the devices have or, with nodes, to write back to them.
-func (m *model) postBackup(path string, nodes []string) ([]server.RestoreResult, error) {
+// the devices have in the datastore to or, with nodes, to write back to
+// them there.
+func (m *model) postBackup(path, to string, nodes []string) ([]server.RestoreResult, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -673,6 +674,7 @@ func (m *model) postBackup(path string, nodes []string) ([]server.RestoreResult,
 	form := multipart.NewWriter(&body)
 	part, _ := form.CreateFormFile("file", filepath.Base(path))
 	part.Write(raw)
+	form.WriteField("to", to)
 	for _, n := range nodes {
 		form.WriteField("apply", "1")
 		form.WriteField("nodes", n)
@@ -725,56 +727,79 @@ func restoreLines(title string, results []server.RestoreResult) []line {
 	return out
 }
 
-// restore writes the startup config back from a backup zip on this
-// machine, to the devices that differ from it, after showing which
-// those are and asking.
+// restore writes the config back from a backup zip on this machine, to
+// running or to startup, on the devices that differ from it, after
+// showing which those are and asking.
 func (m *model) restore() {
 	m.ask("Restore. Backup file", "", false, func(path string) {
 		path = strings.TrimSpace(path)
 		if path == "" {
 			return
 		}
-		var found []server.RestoreResult
-		m.do("Comparing the backup with the devices…", func() (err error) {
-			found, err = m.postBackup(path, nil)
-			return err
-		}, func(err error) {
-			m.note = ""
-			if err != nil {
-				m.fail(err)
+		m.ask("Restore to running or startup [running]", "", false, func(to string) {
+			switch to = strings.ToLower(strings.TrimSpace(to)); {
+			case strings.HasPrefix("running", to):
+				to = "running"
+			case strings.HasPrefix("startup", to):
+				to = "startup"
+			default:
+				m.fail(fmt.Errorf("a backup is restored to running or to startup"))
 				return
 			}
-			var nodes []string
-			for _, r := range found {
-				if r.Status == "differs" {
-					nodes = append(nodes, r.ID)
-				}
-			}
-			m.show(restoreLines("Restore from "+filepath.Base(path), found), nil)
-			if len(nodes) == 0 {
-				m.say("No device differs from the backup, so there is nothing to restore.")
-				return
-			}
-			m.yes(fmt.Sprintf("Write the startup config back to the %d %s that %s? It takes effect at a restart.", len(nodes), plural(len(nodes), "device"), map[bool]string{true: "differs", false: "differ"}[len(nodes) == 1]), func(ok bool) {
-				if !ok {
-					return
-				}
-				var done []server.RestoreResult
-				m.do("Restoring…", func() (err error) {
-					done, err = m.postBackup(path, nodes)
-					return err
-				}, func(err error) {
-					m.note = ""
-					if err != nil {
-						m.fail(err)
-						return
-					}
-					m.show(restoreLines("Restored from "+filepath.Base(path), done), nil)
-					m.say("Only startup was written. The devices go on as they were until they restart.")
-					m.reload()
-				})
-			})
+			m.restoreTo(path, to)
 		})
 	})
 	m.prompt.complete = completePath
+}
+
+func (m *model) restoreTo(path, to string) {
+	var found []server.RestoreResult
+	m.do("Comparing the backup with the devices…", func() (err error) {
+		found, err = m.postBackup(path, to, nil)
+		return err
+	}, func(err error) {
+		m.note = ""
+		if err != nil {
+			m.fail(err)
+			return
+		}
+		var nodes []string
+		for _, r := range found {
+			if r.Status == "differs" {
+				nodes = append(nodes, r.ID)
+			}
+		}
+		m.show(restoreLines("Restore from "+filepath.Base(path), found), nil)
+		if len(nodes) == 0 {
+			m.say("No device differs from the backup, so there is nothing to restore.")
+			return
+		}
+		when := "It takes effect at a restart."
+		if to == "running" {
+			when = "It takes effect at once."
+		}
+		m.yes(fmt.Sprintf("Write the config back to %s on the %d %s that %s? %s", to, len(nodes), plural(len(nodes), "device"), map[bool]string{true: "differs", false: "differ"}[len(nodes) == 1], when), func(ok bool) {
+			if !ok {
+				return
+			}
+			var done []server.RestoreResult
+			m.do("Restoring…", func() (err error) {
+				done, err = m.postBackup(path, to, nodes)
+				return err
+			}, func(err error) {
+				m.note = ""
+				if err != nil {
+					m.fail(err)
+					return
+				}
+				m.show(restoreLines("Restored from "+filepath.Base(path), done), nil)
+				if to == "running" {
+					m.say("Running was written. A restart undoes it until it is saved to startup.")
+				} else {
+					m.say("Only startup was written. The devices go on as they were until they restart.")
+				}
+				m.reload()
+			})
+		})
+	})
 }

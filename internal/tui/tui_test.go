@@ -331,19 +331,25 @@ func TestBackupAndRemove(t *testing.T) {
 	}
 
 	// The backup just made is what the devices have.
-	typed(m, "R"+files[0]+"\r")
+	typed(m, "R"+files[0]+"\rs\r")
 	wait(t, m)
 	want(t, m, "a restore with nothing to do", "Restore from startup-config-", "same as the backup", "No device differs from the backup")
 	typed(m, "\x1b")
 	// A device whose startup has changed since is offered, and written
 	// back after a yes.
 	n.Devices[0].SetStartup([]byte(`{"ietf-system:system":{"hostname":"other"}}`))
-	typed(m, "R"+files[0]+"\r")
+	typed(m, "R"+files[0]+"\rs\r")
 	wait(t, m)
-	want(t, m, "a restore", "differs from the backup", "Write the startup config back to the 1 device that differs?")
+	want(t, m, "a restore", "differs from the backup", "Write the config back to startup on the 1 device that differs?")
 	typed(m, "y\r")
 	wait(t, m)
 	want(t, m, "after the restore", "Restored from startup-config-", "restored", "Only startup was written.")
+	typed(m, "\x1b")
+	// Running is what is offered. The device runs what the backup
+	// holds, so there is nothing to write.
+	typed(m, "R"+files[0]+"\r\r")
+	wait(t, m)
+	want(t, m, "a restore to running", "same as the backup", "No device differs from the backup")
 	typed(m, "\x1b")
 
 	open(t, m, "access2")

@@ -255,11 +255,12 @@ export interface RestoreResult {
 }
 
 // restore sends a backup zip. Without nodes it only compares the backup
-// with what the devices have. With nodes, those devices get their file
-// written to startup.
-export async function restore(zip: File, nodes?: string[]): Promise<{ results: RestoreResult[]; topology?: Topology }> {
+// with what the devices have in the datastore named by to. With nodes,
+// those devices get their file written there, the furthest away first.
+export async function restore(zip: File, to: "startup" | "running", nodes?: string[]): Promise<{ results: RestoreResult[]; topology?: Topology }> {
   const form = new FormData();
   form.append("file", zip);
+  form.append("to", to);
   if (nodes) form.append("apply", "1");
   for (const n of nodes ?? []) form.append("nodes", n);
   const res = await fetch("/api/restore", { method: "POST", body: form });

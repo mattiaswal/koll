@@ -110,6 +110,7 @@ type Device struct {
 	ifcfg    map[string]obj // running interface config by name
 	sw       *software
 	accepted map[string]obj // config that was taken but not put into effect
+	puts     []time.Time    // when running was replaced as a whole
 	startup  []byte         // last datastore written to startup
 	boot     []byte         // the config the device started with
 }
@@ -275,6 +276,17 @@ func (d *Device) SetStartup(raw []byte) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.startup = raw
+}
+
+// Replaced says when running was last replaced as a whole, and whether
+// it ever was.
+func (d *Device) Replaced() (time.Time, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.puts) == 0 {
+		return time.Time{}, false
+	}
+	return d.puts[len(d.puts)-1], true
 }
 
 func (d *Device) wlanMAC() string { return d.portMAC(200) }
@@ -910,6 +922,27 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case r.Method == http.MethodPut && r.URL.Path == "/restconf/ds/ietf-datastores:startup" && !d.NoNMDA:
 		d.startup, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case r.Method == http.MethodPut && r.URL.Path == "/restconf/ds/ietf-datastores:running" && !d.NoNMDA:
+		// Running is replaced as a whole. Only the interfaces are kept,
+		// they are all the fake device has in its config.
+		var in struct {
+			Interfaces struct {
+				Interface []obj `json:"interface"`
+			} `json:"ietf-interfaces:interfaces"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			fail(w, http.StatusBadRequest, "malformed-message", err.Error())
+			return
+		}
+		d.ifcfg, d.accepted = map[string]obj{}, nil
+		for _, i := range in.Interfaces.Interface {
+			if name, _ := i["name"].(string); name != "" {
+				d.ifcfg[name] = i
+			}
+		}
+		d.puts = append(d.puts, time.Now())
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, ifPath+"/interface="):

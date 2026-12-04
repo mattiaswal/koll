@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mattiaswal/koll/internal/server"
 	"github.com/mattiaswal/koll/internal/sim"
@@ -65,10 +66,19 @@ func TestBackup(t *testing.T) {
 // restore posts a backup zip, to compare or, with nodes, to write back.
 func restore(t *testing.T, h http.Handler, zip []byte, nodes ...string) map[string]server.RestoreResult {
 	t.Helper()
+	return restoreTo(t, h, "", zip, nodes...)
+}
+
+// restoreTo is restore with the datastore named.
+func restoreTo(t *testing.T, h http.Handler, to string, zip []byte, nodes ...string) map[string]server.RestoreResult {
+	t.Helper()
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	f, _ := mw.CreateFormFile("file", "backup.zip")
 	f.Write(zip)
+	if to != "" {
+		mw.WriteField("to", to)
+	}
 	for _, n := range nodes {
 		mw.WriteField("apply", "1")
 		mw.WriteField("nodes", n)
@@ -122,6 +132,34 @@ func TestRestore(t *testing.T) {
 	}
 	if got := restore(t, s, backup); got["core1"].Status != "same" {
 		t.Fatalf("after the restore: %+v", got["core1"])
+	}
+
+	// Restored to running, a device runs what the backup holds at
+	// once. The ones furthest from this machine are written to first.
+	for _, name := range []string{"core1", "dist1", "access1"} {
+		dev(n, name).SetConfig("e1", map[string]any{"description": "changed"})
+	}
+	s.Origin = ids["core1"]
+	got = restoreTo(t, s, "running", backup)
+	if got["core1"].Status != "differs" || got["access1"].Status != "differs" || got["core2"].Status != "same" {
+		t.Fatalf("compared with running: %+v", got)
+	}
+	got = restoreTo(t, s, "running", backup, ids["core1"], ids["dist1"], ids["access1"])
+	if len(got) != 3 || got["core1"].Status != "restored" || got["dist1"].Status != "restored" || got["access1"].Status != "restored" {
+		t.Fatalf("restored to running: %+v", got)
+	}
+	if got := restoreTo(t, s, "running", backup); got["core1"].Status != "same" || got["access1"].Status != "same" {
+		t.Fatalf("after the restore to running: %+v", got)
+	}
+	var at [3]time.Time
+	for i, name := range []string{"access1", "dist1", "core1"} {
+		var ok bool
+		if at[i], ok = dev(n, name).Replaced(); !ok {
+			t.Fatalf("%s did not get its running config", name)
+		}
+	}
+	if !at[0].Before(at[1]) || !at[1].Before(at[2]) {
+		t.Errorf("not the furthest first: access1 %v, dist1 %v, core1 %v", at[0], at[1], at[2])
 	}
 
 	// Something that is no backup is refused.
