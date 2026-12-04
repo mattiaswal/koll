@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,6 +28,47 @@ import (
 func (m *model) yes(question string, then func(bool)) {
 	m.ask(question+" y/n", "", false, func(a string) {
 		then(strings.HasPrefix(strings.ToLower(strings.TrimSpace(a)), "y"))
+	})
+}
+
+// find asks for some text and goes to the first device that has it in
+// its name, address, model or MAC. Without text it goes to the next
+// one that has what was last looked for.
+func (m *model) find() {
+	label := "Find a device"
+	if m.found != "" {
+		label += ", Enter for the next with " + m.found
+	}
+	m.ask(label, "", false, func(text string) {
+		if text = strings.ToLower(strings.TrimSpace(text)); text == "" {
+			text = m.found
+		}
+		if text == "" {
+			return
+		}
+		m.found = text
+		rows := build(&m.topo, tabDevices).rows
+		start := 0
+		if m.tab == tabDevices && m.open == "" {
+			start = m.cur[tabDevices] + 1
+		}
+		for i := range rows {
+			at := (start + i) % len(rows)
+			n := m.topo.node(rows[at].id)
+			if n == nil {
+				continue
+			}
+			hay := n.Label + " " + n.Address + " " + strings.Join(n.Addresses, " ")
+			if n.Info != nil {
+				hay += " " + n.Info.Model + " " + n.Info.ChassisMAC + " " + n.Info.Serial
+			}
+			if strings.Contains(strings.ToLower(hay), text) {
+				m.tab, m.open, m.sheet = tabDevices, "", nil
+				m.cur[tabDevices] = at
+				return
+			}
+		}
+		m.note, m.noteBad = "No device has "+text+".", true
 	})
 }
 
@@ -435,10 +477,17 @@ func (m *model) upgrade() {
 						m.note, m.noteBad = canary+" is not a device of type "+typ+".", true
 						return
 					}
-					m.yes(fmt.Sprintf("Install %s on %d %s of type %s and restart them?", filepath.Base(path), len(devs), plural(len(devs), "device"), typ), func(ok bool) {
-						if ok {
-							m.startUpgrade(typ, path, id)
+					m.ask("Send the file to how many devices at a time, 1 to 16", "4", false, func(n string) {
+						parallel, err := strconv.Atoi(strings.TrimSpace(n))
+						if err != nil || parallel < 1 || parallel > 16 {
+							m.note, m.noteBad = "That is not a number from 1 to 16.", true
+							return
 						}
+						m.yes(fmt.Sprintf("Install %s on %d %s of type %s and restart them?", filepath.Base(path), len(devs), plural(len(devs), "device"), typ), func(ok bool) {
+							if ok {
+								m.startUpgrade(typ, path, id, parallel)
+							}
+						})
 					})
 				})
 			})
@@ -497,7 +546,7 @@ func completePath(typed string) (string, []string) {
 	return dir + common, names
 }
 
-func (m *model) startUpgrade(typ, path, canary string) {
+func (m *model) startUpgrade(typ, path, canary string, parallel int) {
 	st := &server.Upgrade{}
 	m.do("Handing "+filepath.Base(path)+" to the server…", func() error {
 		f, err := os.Open(path)
@@ -512,6 +561,7 @@ func (m *model) startUpgrade(typ, path, canary string) {
 		go func() {
 			form.WriteField("type", typ)
 			form.WriteField("canary", canary)
+			form.WriteField("parallel", strconv.Itoa(parallel))
 			part, err := form.CreateFormFile("file", filepath.Base(path))
 			if err == nil {
 				_, err = io.Copy(part, f)

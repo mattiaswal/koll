@@ -216,8 +216,9 @@ type model struct {
 	noteBad bool
 	busy    int
 	prompt  *prompt
-	asked   bool // the login was asked for once by itself
-	opened  bool // and so was the project password
+	asked   bool   // the login was asked for once by itself
+	opened  bool   // and so was the project password
+	found   string // what was last looked for with /
 
 	w, h int
 	// results come here from what runs beside the screen.
@@ -547,6 +548,9 @@ func (m *model) press(k key) bool {
 	case 'P':
 		m.password()
 		return true
+	case '/':
+		m.find()
+		return true
 	case 'a':
 		m.add()
 		return true
@@ -656,6 +660,14 @@ func (m *model) view() screen {
 	// The top: the lists to pick from, and how the network is.
 	var top strings.Builder
 	top.WriteString("Koll  ")
+	// The project that is open, as on the page.
+	if p := m.topo.Project; p.Name != "" {
+		top.WriteString(p.Name)
+		if p.Sealed {
+			top.WriteString(" (locked)")
+		}
+		top.WriteString("  ")
+	}
 	for i, name := range tabNames {
 		if i == m.tab && m.open == "" {
 			fmt.Fprintf(&top, " [%d %s] ", i+1, name)
@@ -736,7 +748,7 @@ func (m *model) view() screen {
 	case m.open != "":
 		put(dim, "Esc back  c console  s save  d remove  port: x shelve  i address  - remove address")
 	default:
-		put(dim, "Enter open  r read  a add  l log in  P project  s save  p ports  u upgrade  b backup  R restore  q quit")
+		put(dim, "Enter open  r read  a add  / find  l log in  P project  s save  p ports  u upgrade  b backup  R restore  q quit")
 	}
 	return s
 }

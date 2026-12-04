@@ -82,6 +82,18 @@ func TestTheProjectPassword(t *testing.T) {
 		return m
 	}
 	m := start()
+	want(t, m, "the name of the project", "Koll  net  ")
+	// A device is found by what is known of it. Asked again, the next.
+	typed(m, "/dist\r")
+	if id := build(&m.topo, tabDevices).rows[m.cur[tabDevices]].id; m.topo.node(id).Label != "dist1" {
+		t.Fatalf("found %s", m.topo.node(id).Label)
+	}
+	typed(m, "/\r")
+	if id := build(&m.topo, tabDevices).rows[m.cur[tabDevices]].id; m.topo.node(id).Label != "dist2" {
+		t.Fatalf("found %s next", m.topo.node(id).Label)
+	}
+	typed(m, "/nothing\r")
+	want(t, m, "nothing found", "No device has nothing.")
 	typed(m, "Popen sesame\ropen sesam\r")
 	want(t, m, "passwords that differ", "The two are not the same.")
 	typed(m, "Popen sesame\ropen sesame\r")
@@ -448,6 +460,8 @@ func TestUpgradeFromAFile(t *testing.T) {
 	typed(m, "\r"+file+"\r")
 	want(t, m, "the canary", "Canary, upgraded alone first", ": access1")
 	typed(m, "\r")
+	want(t, m, "how many at a time", "Send the file to how many devices at a time, 1 to 16: 4")
+	typed(m, "\r")
 	want(t, m, "the last question", "Install sim-2.0.pkg on 6 devices of type sim-8p and restart them? y/n")
 	typed(m, "y\r")
 	wait(t, m)
@@ -543,7 +557,7 @@ func TestUpgradeCancelled(t *testing.T) {
 	typed(m, "u")
 	wait(t, m)
 	typed(m, "\r"+file+"\r")
-	typed(m, "\r")
+	typed(m, "\r\r")
 	typed(m, "y\r")
 	wait(t, m)
 	want(t, m, "as it starts", "Upgrade of sim-8p with sim-2.0.pkg", "c cancel the upgrade")

@@ -201,6 +201,7 @@ with its addresses, alarms and ports.
 | Tab, `1` to `4` | Another list. |
 | `r` | Read every device again. |
 | `a` | Add a device. |
+| `/` | Find a device by name, address, model or MAC. Enter alone goes to the next. |
 | `l` | Log in to the devices that need it. |
 | `P` | Give the project password, or set, change or remove it. |
 | `s` | Save to startup, on the open device or on all, after asking. |
@@ -626,7 +627,7 @@ what decides whether a file fits.
 1. The canary goes through the whole upgrade alone. It installs the
    file, restarts, and has to come back running the new software. If it
    does not, the upgrade stops and no other device is touched.
-2. The others install the file, four at a time. The page lets you pick
+2. The others install the file, four at a time. You can pick
    another number. They share the way to this machine, and on a slow
    one fewer at a time is quicker.
 3. When all of them have, they are restarted in one go, the ones
