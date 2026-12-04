@@ -3,6 +3,7 @@
 package topology
 
 import (
+	"net"
 	"net/netip"
 	"slices"
 	"sort"
@@ -206,8 +207,14 @@ func Build(devs []Device) *Graph {
 
 	byMAC := map[string]string{}  // any MAC of a device -> device ID
 	byName := map[string]string{} // hostname -> device ID
+	// A device that has not been read has no name and no MAC address
+	// to know it by. Its neighbors still hear it, and tell its address.
+	unread := map[string]string{} // address -> device ID
 	for _, d := range devs {
 		n := Node{ID: d.ID, Label: d.Address, Managed: true, Address: d.Address, Error: d.Error, Info: d.Info}
+		if d.Info == nil {
+			unread[hostOf(d.Address)] = d.ID
+		}
 		if d.Info != nil {
 			if d.Info.Hostname != "" {
 				n.Label = d.Info.Hostname
@@ -271,6 +278,19 @@ func Build(devs []Device) *Graph {
 					}
 				} else if heard[nb.LocalPort] > 1 {
 					continue
+				}
+			}
+			if !ok {
+				for _, a := range nb.MgmtAddresses {
+					if peer, ok = unread[a]; ok {
+						// The mesh knows it by the same addresses.
+						for _, m := range []string{nb.ChassisID, device.NormMAC(nb.PortID)} {
+							if isMAC(m) && byMAC[m] == "" {
+								byMAC[m] = peer
+							}
+						}
+						break
+					}
 				}
 			}
 			// An access point remembers a neighbor for as long as the
@@ -437,21 +457,22 @@ func Build(devs []Device) *Graph {
 						}
 						continue
 					}
-					// Unknown stations are phones and laptops, which
-					// would drown the map. An unknown mesh peer is
-					// part of the network.
-					if kind == "mesh" {
-						radio(local, End{Node: stranger(p.MAC, p.MAC)}, kind, w.SSID, p.Radio)
-						continue
-					}
-					// A station that is on the map anyway, because it
+					// A peer that is on the map anyway, because it
 					// speaks LLDP, has its link marked as the radio
 					// link it is.
+					known := false
 					for _, l := range links {
 						if l.A == local && device.NormMAC(l.B.Port) == p.MAC {
 							r := p.Radio
 							l.Wifi = &Wifi{Kind: kind, SSID: w.SSID, A: &r}
+							known = true
 						}
+					}
+					// Unknown stations are phones and laptops, which
+					// would drown the map. An unknown mesh peer is
+					// part of the network.
+					if kind == "mesh" && !known {
+						radio(local, End{Node: stranger(p.MAC, p.MAC)}, kind, w.SSID, p.Radio)
 					}
 				}
 			}
@@ -617,4 +638,17 @@ func key(a, b End) string {
 		x, y = y, x
 	}
 	return strings.Join([]string{x, y}, "\x01")
+}
+
+// hostOf is the host in a device address, without scheme, port or
+// brackets.
+func hostOf(address string) string {
+	if _, rest, ok := strings.Cut(address, "://"); ok {
+		address = rest
+	}
+	address, _, _ = strings.Cut(address, "/")
+	if h, _, err := net.SplitHostPort(address); err == nil {
+		return h
+	}
+	return strings.Trim(address, "[]")
 }

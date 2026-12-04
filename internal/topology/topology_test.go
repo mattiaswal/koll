@@ -407,3 +407,46 @@ func TestRoamedStation(t *testing.T) {
 		t.Errorf("the link is not to the access point the laptop is on: %+v", l)
 	}
 }
+
+// A device that cannot be read is still heard by its neighbors, by
+// LLDP and as a mesh peer. It is one node on the map, not one for the
+// device, one for the neighbor and one for the peer.
+func TestUnreadDeviceIsOneNode(t *testing.T) {
+	const mesh = "12:13:37:13:37:99"
+	point := func(name, mac string) topology.Device {
+		return topology.Device{ID: name, Info: &device.Info{
+			Hostname: name,
+			Interfaces: []device.Interface{{Name: "backhaul", MAC: mac, Wifi: &device.Wifi{
+				Mode: "mesh-point", SSID: "laser-backhaul",
+				Peers: []device.WifiPeer{{MAC: mesh, Radio: device.Radio{Signal: -59}}},
+			}}},
+			Neighbors: []device.Neighbor{{
+				LocalPort: "backhaul", ChassisID: "70:5a:6f:5a:08:14", PortID: mesh, SystemName: "jaffa",
+				MgmtAddresses: []string{"192.168.0.2", "192.168.77.2"},
+			}},
+		}}
+	}
+	for _, jaffa := range []topology.Device{
+		{ID: "d1", Address: "192.168.0.2", Error: "timeout"},
+		{ID: "d1", Address: "https://192.168.77.2:8443", Error: "timeout"},
+	} {
+		g := topology.Build([]topology.Device{jaffa, point("tauri", "02:00:00:00:01:10"), point("nox", "02:00:00:00:02:10")})
+		if len(g.Nodes) != 3 || len(g.Links) != 2 {
+			t.Fatalf("%s: got %d nodes and %d links, want 3 and 2: %+v", jaffa.Address, len(g.Nodes), len(g.Links), g.Links)
+		}
+		for _, l := range g.Links {
+			if l.A.Node != "d1" && l.B.Node != "d1" {
+				t.Errorf("a link that is not to the device: %+v", l)
+			}
+			if l.Wifi == nil || l.Wifi.Kind != "mesh" {
+				t.Errorf("not a mesh link: %+v", l)
+			}
+		}
+	}
+
+	// Not in the project at all, it is one unmanaged node.
+	g := topology.Build([]topology.Device{point("tauri", "02:00:00:00:01:10"), point("nox", "02:00:00:00:02:10")})
+	if len(g.Nodes) != 3 || len(g.Links) != 2 {
+		t.Fatalf("unmanaged: got %d nodes and %d links, want 3 and 2: %+v", len(g.Nodes), len(g.Links), g.Links)
+	}
+}
