@@ -161,9 +161,11 @@ main[data-view=networks] #networks-view { display: block; }
 #tip b { display: block; }
 #tip div { color: var(--muted); }
 /* What is done to the map is on the map. */
-#arrange, #zoom { position: absolute; left: 12px; z-index: 2; box-shadow: var(--shadow); }
-#arrange { top: 12px; display: inline-flex; align-items: center; gap: 7px; }
-#arrange[hidden] { display: none; }
+#maptools, #zoom { position: absolute; left: 12px; z-index: 2; }
+#maptools { top: 12px; display: flex; gap: 8px; }
+#maptools button { display: inline-flex; align-items: center; gap: 7px; box-shadow: var(--shadow); }
+#maptools button[hidden] { display: none; }
+#zoom { box-shadow: var(--shadow); }
 #zoom { bottom: 12px; display: flex; flex-direction: column; border-radius: 8px; }
 #zoom button { border-radius: 0; margin-top: -1px; }
 #zoom button:first-child { border-radius: 8px 8px 0 0; margin-top: 0; }

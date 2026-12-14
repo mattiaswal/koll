@@ -99,6 +99,11 @@ export interface Node {
   addresses?: string[];
   error?: string;
   info?: Info;
+  // How a node that does not speak LLDP is known: as a client of an
+  // access point, or from the MAC table of a bridge. mac is then all
+  // that is known of it for certain.
+  found?: "wifi" | "mac";
+  mac?: string;
 }
 
 export interface End {

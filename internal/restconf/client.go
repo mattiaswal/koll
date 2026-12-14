@@ -271,6 +271,25 @@ func (c *Client) Delete(ctx context.Context, path string) error {
 	return err
 }
 
+// Action invokes an action on a data node, such as
+// "ietf-interfaces:interfaces/interface=br0/infix-interfaces:bridge/get-forwarding-database".
+// It takes no input. The output is given as the device names it, in an
+// object of its own.
+func (c *Client) Action(ctx context.Context, dataPath string, output any) error {
+	data, err := c.do(ctx, http.MethodPost, "/data/"+dataPath, mediaType, nil)
+	if err != nil {
+		return err
+	}
+	var doc map[string]json.RawMessage
+	if err := decode(data, &doc); err != nil {
+		return err
+	}
+	for _, v := range doc {
+		return decode(v, output)
+	}
+	return nil
+}
+
 // RPC invokes an operation such as "ietf-system:system-restart".
 func (c *Client) RPC(ctx context.Context, name string, input, output any) error {
 	data, err := c.do(ctx, http.MethodPost, "/operations/"+name, mediaType, input)

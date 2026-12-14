@@ -450,3 +450,73 @@ func TestUnreadDeviceIsOneNode(t *testing.T) {
 		t.Fatalf("unmanaged: got %d nodes and %d links, want 3 and 2: %+v", len(g.Nodes), len(g.Links), g.Links)
 	}
 }
+
+// What does not speak LLDP is found where it is plugged in: a host
+// from the MAC table of the switch it is on, and a phone from the
+// stations of its access point. The switch further in learns the same
+// addresses on the link between the two, and that is not where they
+// are.
+func TestFoundWithoutLLDP(t *testing.T) {
+	n := sim.New()
+	sw1, sw2 := n.Add("sw1", 4), n.Add("sw2", 6)
+	n.Link(sw1, "e1", sw2, "e1")
+	n.Host("pc1", sw2, "e4")
+	host := n.Quiet(sw2, "e5")
+	phone := n.Client(sw2, "guest")
+	port := map[string]any{"infix-interfaces:bridge-port": map[string]any{"bridge": "br0"}}
+	for _, d := range []*sim.Device{sw1, sw2} {
+		d.SetConfig("br0", map[string]any{"type": "infix-if-type:bridge"})
+		for _, p := range d.Ports {
+			d.SetConfig(p, port)
+		}
+	}
+	n.Start()
+	defer n.Close()
+
+	g := topology.Build([]topology.Device{{ID: "sw1", Info: probe(t, sw1)}, {ID: "sw2", Info: probe(t, sw2)}})
+	if len(g.Nodes) != 5 || len(g.Links) != 4 {
+		t.Fatalf("got %d nodes and %d links, want 5 and 4: %+v", len(g.Nodes), len(g.Links), g.Links)
+	}
+	for mac, want := range map[string]struct{ how, port string }{host: {"mac", "e5"}, phone: {"wifi", "wlan0"}} {
+		i := slices.IndexFunc(g.Nodes, func(n topology.Node) bool { return n.MAC == mac })
+		if i < 0 || g.Nodes[i].Found != want.how || g.Nodes[i].Managed {
+			t.Fatalf("%s is not on the map as found by %s: %+v", mac, want.how, g.Nodes)
+		}
+		at := topology.End{Node: "sw2", Port: want.port}
+		if !slices.ContainsFunc(g.Links, func(l topology.Link) bool {
+			return l.A == at && l.B.Node == g.Nodes[i].ID && (l.Wifi != nil) == (want.how == "wifi")
+		}) {
+			t.Errorf("%s is not on %s of sw2: %+v", mac, want.port, g.Links)
+		}
+	}
+}
+
+// Two managed devices that are connected without the link being known
+// both have the address on a port. It is put on the port with the
+// fewest addresses behind it, and is named by the address it answers
+// for.
+func TestFoundOnTheNearestPort(t *testing.T) {
+	const m1, m2, m3 = "02:00:00:00:01:01", "02:00:00:00:01:02", "02:00:00:00:01:03"
+	a := &device.Info{
+		Hostname: "a", ChassisMAC: "02:00:00:00:00:0a",
+		Learned: []device.Learned{{MAC: m1, Port: "p1"}, {MAC: m2, Port: "p1"}, {MAC: m3, Port: "p1"}, {MAC: "02:00:00:00:00:0b", Port: "p1"}},
+		Heard:   []device.Heard{{IP: "10.0.0.9", MAC: m1}},
+	}
+	b := &device.Info{
+		Hostname: "b", ChassisMAC: "02:00:00:00:00:0b",
+		Learned: []device.Learned{{MAC: m1, Port: "p5"}},
+	}
+	g := topology.Build([]topology.Device{{ID: "a", Info: a}, {ID: "b", Info: b}})
+	if len(g.Nodes) != 5 || len(g.Links) != 3 {
+		t.Fatalf("got %d nodes and %d links, want 5 and 3: %+v", len(g.Nodes), len(g.Links), g.Links)
+	}
+	i := slices.IndexFunc(g.Nodes, func(n topology.Node) bool { return n.MAC == m1 })
+	if i < 0 || g.Nodes[i].Label != "10.0.0.9" {
+		t.Fatalf("%s is not named by its address: %+v", m1, g.Nodes)
+	}
+	if !slices.ContainsFunc(g.Links, func(l topology.Link) bool {
+		return l.A == topology.End{Node: "b", Port: "p5"} && l.B.Node == g.Nodes[i].ID
+	}) {
+		t.Errorf("%s is not on p5 of b: %+v", m1, g.Links)
+	}
+}

@@ -236,10 +236,12 @@ const hostShapes: Record<string, string> = {
   printer: '<path d="M7 8V3h10v5"/><rect x="4" y="8" width="16" height="9" rx="2"/><rect x="7" y="14" width="10" height="7"/>',
   switch: '<rect x="2" y="8" width="20" height="8" rx="2"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/>',
   radio: '<path d="M12 20v-8M8.5 8.5a5 5 0 017 0M5.5 5.5a9 9 0 0113 0"/><circle cx="12" cy="12" r="1"/>',
+  phone: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 17.5h2"/>',
   other: '<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M12 12h.01"/>',
 };
 function hostKind(n: api.Node, links: number) {
   const name = n.label.toLowerCase();
+  if (n.found === "wifi") return "phone";
   if (links > 1) return "switch";
   if (/cam|cctv|video/.test(name)) return "camera";
   if (/print|prn/.test(name)) return "printer";
@@ -444,7 +446,8 @@ function showTip(n: api.Node, at: { x: number; y: number }) {
   const model = [i?.vendor, i?.model].filter(Boolean).join(" ");
   if (model) tip.append(el("div", model));
   if (i?.software?.version) tip.append(el("div", i.software.version));
-  if (!n.managed) tip.append(el("div", "Not managed"));
+  if (n.mac && n.mac !== n.label) tip.append(el("div", n.mac, "mono"));
+  if (!n.managed) tip.append(el("div", n.found === "wifi" ? "Wifi client, not managed" : "Not managed"));
   if (n.error) tip.append(el("div", n.error, "error"));
   const a = i?.alarms ?? [];
   if (a.length) tip.append(el("div", `${a.length} ${a.length === 1 ? "alarm" : "alarms"}, worst ${a[0].severity}: ${a[0].text || a[0].type}`, `sev-${a[0].severity}`));
@@ -506,6 +509,33 @@ function placePortLabels() {
     });
   });
 }
+// What is not managed can be taken off the map: the neighbors, the
+// wifi clients and the hosts the switches have seen. A network with
+// many of them is hard to read otherwise.
+let others = localStorage.getItem("others") !== "hidden";
+const onMap = (n: api.Node) => n.managed || others;
+function setOthers(show: boolean) {
+  others = show;
+  localStorage.setItem("others", show ? "shown" : "hidden");
+  render(topo);
+}
+function drawOthers() {
+  const n = topo.nodes.filter((n) => !n.managed).length;
+  const btn = $("#others");
+  btn.hidden = n === 0;
+  btn.querySelector("span")!.textContent = others ? "Hide unmanaged" : `Show unmanaged (${n})`;
+}
+// spot is a place around a node that is the same every time for the
+// same id.
+function spot(id: string) {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return ((h % 360) * Math.PI) / 180;
+}
+// placed is where every node was last, also the ones that are off the
+// map for now.
+const placed = new Map<string, api.Pos>();
+
 let placing = 0;
 cy.on("position", "node", () => {
   if (placing) return;
@@ -525,19 +555,23 @@ function render(t: api.Topology) {
   $("#arrange").hidden = t.nodes.length === 0;
   // The map may have been sized before the stylesheet was applied.
   cy.resize();
-  const pos = new Map<string, api.Pos>();
-  cy.nodes().forEach((n) => void pos.set(n.id(), { ...n.position() }));
-  for (const [id, p] of Object.entries(t.layout)) if (!pos.has(id)) pos.set(id, p);
-  for (const id of [...pos.keys()]) if (!t.nodes.some((n) => n.id === id)) pos.delete(id);
+  cy.nodes().forEach((n) => void placed.set(n.id(), { ...n.position() }));
+  for (const id of [...placed.keys()]) if (!t.nodes.some((n) => n.id === id)) placed.delete(id);
+  const pos = new Map(placed);
+  for (const [id, p] of Object.entries(t.layout)) if (!pos.has(id) && t.nodes.some((n) => n.id === id)) pos.set(id, p);
 
+  const nodes = t.nodes.filter(onMap);
+  const shown = new Set(nodes.map((n) => n.id));
   const first = cy.nodes().empty();
-  const fresh = t.nodes.filter((n) => !pos.has(n.id));
+  const fresh = nodes.filter((n) => !pos.has(n.id));
   const auto = pos.size === 0;
   if (!auto) {
     fresh.forEach((n, i) => {
       const link = t.links.find((l) => (l.a.node === n.id && pos.has(l.b.node)) || (l.b.node === n.id && pos.has(l.a.node)));
       const near = link ? pos.get(link.a.node === n.id ? link.b.node : link.a.node)! : { x: 0, y: 0 };
-      const angle = (i * 2 * Math.PI) / Math.max(fresh.length, 1) + near.x * 0.01;
+      // A phone comes and goes. Its place is not saved, so it has
+      // to come out the same every time.
+      const angle = n.found ? spot(n.id) : (i * 2 * Math.PI) / Math.max(fresh.length, 1) + near.x * 0.01;
       pos.set(n.id, { x: near.x + 130 * Math.cos(angle), y: near.y + 130 * Math.sin(angle) });
     });
   }
@@ -545,7 +579,7 @@ function render(t: api.Topology) {
   cy.batch(() => {
     cy.elements().remove();
     cy.add(
-      t.nodes.map((n) => ({
+      nodes.map((n) => ({
         group: "nodes" as const,
         data: { id: n.id, label: n.label },
         position: pos.get(n.id),
@@ -557,7 +591,9 @@ function render(t: api.Topology) {
       })),
     );
     cy.add(
-      t.links.map((l, i) => ({
+      // The number of a link is its place among all of them, also
+      // when some are off the map.
+      t.links.map((l, i) => ({ l, i })).filter(({ l }) => shown.has(l.a.node) && shown.has(l.b.node)).map(({ l, i }) => ({
         group: "edges" as const,
         data: {
           id: `l${i}`,
@@ -579,12 +615,13 @@ function render(t: api.Topology) {
   });
 
   placePortLabels();
-  if (auto && t.nodes.length > 0) {
+  if (auto && nodes.length > 0) {
     arrange();
   } else if (fresh.length > 0 || first) {
     fitView();
-    persist(cy.nodes().filter((n) => fresh.some((f) => f.id === n.id())));
+    persist(cy.nodes().filter((n) => fresh.some((f) => f.id === n.id() && !f.found)));
   }
+  drawOthers();
 
   if (selected && cy.getElementById(selected).nonempty()) cy.getElementById(selected).select();
   else selected = null;
@@ -2503,16 +2540,18 @@ function drawPanel() {
   panel.append(title(node.label, node.id));
 
   if (!node.managed) {
-    const others = (node.addresses ?? []).slice(1);
+    const more = (node.addresses ?? []).slice(1);
+    const link = topo.links.find((l) => l.a.node === node.id || l.b.node === node.id);
     panel.append(
       facts([
-        ["State", "Seen through LLDP, not managed"],
+        ["State", node.found === "wifi" ? "A wifi client, not managed" : node.found === "mac" ? "Seen by the switch it is on, not managed" : "Seen through LLDP, not managed"],
+        ["MAC address", node.mac],
+        ["Found on", node.found && link ? endLabel(link.a.node === node.id ? link.b : link.a) : undefined],
         ["Address", node.address],
         // Tried too when it does not answer on the first.
-        ["Also seen on", others.join(", ") || undefined],
+        ["Also seen on", more.join(", ") || undefined],
       ]),
     );
-    const link = topo.links.find((l) => l.a.node === node.id || l.b.node === node.id);
     const via = link && (link.a.node === node.id ? link.b.node : link.a.node);
     if (node.address && via) {
       const viaLabel = topo.nodes.find((n) => n.id === via)?.label ?? via;
@@ -2520,7 +2559,7 @@ function drawPanel() {
       btn.onclick = () => run(() => api.addDevice({ address: node.address!, like: via }));
       panel.append(btn);
     } else {
-      panel.append(el("p", "It sent no management address. Add it by address with Add device."));
+      panel.append(el("p", node.found ? "No address is known for it." : "It sent no management address. Add it by address with Add device."));
     }
     return;
   }
@@ -2826,7 +2865,7 @@ function hits() {
   return topo.nodes
     .filter((n) => {
       const i = n.info;
-      const hay = [n.label, n.address, ...(n.addresses ?? []), i?.chassisMac, i?.serial, i?.model, ...(i?.interfaces.flatMap((p) => p.addresses ?? []) ?? [])].filter(Boolean).join(" ").toLowerCase();
+      const hay = [n.label, n.address, ...(n.addresses ?? []), n.mac, i?.chassisMac, i?.serial, i?.model, ...(i?.interfaces.flatMap((p) => p.addresses ?? []) ?? [])].filter(Boolean).join(" ").toLowerCase();
       return words.every((w) => hay.includes(w));
     })
     .slice(0, 8);
@@ -2858,6 +2897,7 @@ function pickHit(n: api.Node) {
   s.value = "";
   s.blur();
   $("#hits").hidden = true;
+  if (!onMap(n)) setOthers(true);
   goTo(n.id, true);
 }
 $("#search").addEventListener("input", () => {
@@ -3056,6 +3096,7 @@ $<HTMLFormElement>("#pass-form").addEventListener("submit", (e) => {
 
 $("#refresh").addEventListener("click", () => run(api.refresh));
 $("#arrange").addEventListener("click", arrange);
+$("#others").addEventListener("click", () => setOthers(!others));
 $<HTMLButtonElement>("#backup").addEventListener("click", async (e) => {
   const btn = e.currentTarget as HTMLButtonElement;
   btn.disabled = true;

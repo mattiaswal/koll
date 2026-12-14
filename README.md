@@ -422,9 +422,27 @@ access point lists its stations, a station names the access point it is
 on, and mesh points list their peers.
 
 Two stations on one access point hear each other's LLDP, because the
-access point relays it. That is not a link, and it is not drawn. A
-station that is not a managed device, such as a phone, is not drawn
-either, unless it speaks LLDP.
+access point relays it. That is not a link, and it is not drawn.
+
+### What does not speak LLDP
+
+A phone or a camera says nothing over LLDP. It is on the map all the
+same, where it was found. A wifi client is drawn on the access point
+interface it is on, from the list of stations. A wired host is drawn on
+the port it is plugged into, from the MAC table of the bridge. The
+switches further in learn the same MAC address on the link that leads
+to it, and those are left out. Reading the MAC table takes an Infix
+with the `get-forwarding-database` action. Without it only the wifi
+clients are found.
+
+Such a node is named by an IP address when a managed device has one for
+its MAC address in the ARP or neighbor table, and by the MAC address
+when not. Its place is not saved until it is moved, since a phone comes
+and goes. The password of a device is never tried on it.
+
+Hide unmanaged, on the map, takes away everything that is not managed:
+these, and the LLDP neighbors too. Show unmanaged puts them back. The
+choice is kept in the browser.
 
 A VLAN gets across a link when both ends carry it the same way, or when
 it is untagged towards a port with no VLANs at all, which is how an
@@ -754,7 +772,7 @@ device was logged in to with. One console is open at a time.
 | IP addresses | `ietf-ip` |
 | Alarms | `ietf-alarms` |
 | Running and startup config | NMDA datastores, RFC 8527 |
-| Bridges, VLANs, VLAN interfaces, wifi | `infix-interfaces` |
+| Bridges, VLANs, VLAN interfaces, wifi, wifi clients, the MAC table | `infix-interfaces` |
 | Wifi radios, passphrases | `infix-hardware`, `ietf-keystore` |
 | Software and upgrade | `infix-system` |
 

@@ -35,6 +35,12 @@ type Node struct {
 	Addresses []string     `json:"addresses,omitempty"`
 	Error     string       `json:"error,omitempty"`
 	Info      *device.Info `json:"info,omitempty"`
+	// Found says how a node that does not speak LLDP is known: "wifi"
+	// for a client of an access point, "mac" for an address a bridge
+	// has learned on a port. All that is known of it is MAC, and the
+	// addresses the MAC has answered for.
+	Found string `json:"found,omitempty"`
+	MAC   string `json:"mac,omitempty"`
 }
 
 type End struct {
@@ -201,7 +207,8 @@ func isMAC(s string) bool {
 
 // Build matches LLDP neighbors against the managed devices. A neighbor
 // that is not managed becomes an unmanaged node, so the user can see it
-// and add it.
+// and add it. What does not speak LLDP is found from the clients of the
+// access points and from the MAC tables of the bridges, see Node.Found.
 func Build(devs []Device) *Graph {
 	g := &Graph{Nodes: []Node{}, Links: []Link{}, Nets: nets(devs)}
 
@@ -405,6 +412,28 @@ func Build(devs []Device) *Graph {
 		}
 		return id
 	}
+	// owner is the unmanaged node a MAC address belongs to, if it is
+	// on the map already.
+	owner := func(mac string) string {
+		if unmanaged["n:"+mac] != nil {
+			return "n:" + mac
+		}
+		for id, set := range macs {
+			if set[mac] {
+				return id
+			}
+		}
+		return ""
+	}
+	// found puts a node that is only known by its MAC address on the
+	// map, seen by device by.
+	found := func(mac, how, by string) string {
+		id := "n:" + mac
+		unmanaged[id] = &Node{ID: id, Label: mac, Found: how, MAC: mac}
+		macs[id] = map[string]bool{mac: true}
+		via[id] = []string{by}
+		return id
+	}
 	for _, d := range devs {
 		if d.Info == nil {
 			continue
@@ -468,11 +497,17 @@ func Build(devs []Device) *Graph {
 							known = true
 						}
 					}
-					// Unknown stations are phones and laptops, which
-					// would drown the map. An unknown mesh peer is
-					// part of the network.
-					if kind == "mesh" && !known {
+					if known {
+						continue
+					}
+					// An unknown mesh peer is part of the network.
+					// An unknown station is a phone or a laptop.
+					if kind == "mesh" {
 						radio(local, End{Node: stranger(p.MAC, p.MAC)}, kind, w.SSID, p.Radio)
+					} else if id := owner(p.MAC); id != "" {
+						radio(local, End{Node: id}, kind, w.SSID, p.Radio)
+					} else {
+						radio(local, End{Node: found(p.MAC, "wifi", d.ID)}, kind, w.SSID, p.Radio)
 					}
 				}
 			}
@@ -500,6 +535,49 @@ func Build(devs []Device) *Graph {
 				break
 			}
 		}
+	}
+
+	// What a bridge has learned is on the map where it is plugged in:
+	// the port that does not lead on to another managed device. Behind
+	// such a port every device further in learns the same address.
+	onward := map[End]bool{}
+	for _, l := range links {
+		if !strings.HasPrefix(l.A.Node, "n:") && !strings.HasPrefix(l.B.Node, "n:") {
+			onward[l.A], onward[l.B] = true, true
+		}
+	}
+	at := map[string][]End{} // MAC -> the ports it is behind
+	crowd := map[End]int{}   // port -> how many addresses are behind it
+	var learned []string
+	for _, d := range devs {
+		if d.Info == nil {
+			continue
+		}
+		for _, l := range d.Info.Learned {
+			e := End{d.ID, l.Port}
+			if onward[e] || byMAC[l.MAC] != "" || owner(l.MAC) != "" {
+				continue
+			}
+			if at[l.MAC] == nil {
+				learned = append(learned, l.MAC)
+			}
+			at[l.MAC] = append(at[l.MAC], e)
+			crowd[e]++
+		}
+	}
+	for _, mac := range learned {
+		// Two managed devices can be connected without the link
+		// being known, and then both have the address on a port.
+		// The port with the fewest addresses behind it is the one
+		// nearest to where it is plugged in.
+		best := at[mac][0]
+		for _, e := range at[mac][1:] {
+			if crowd[e] < crowd[best] {
+				best = e
+			}
+		}
+		remote := End{Node: found(mac, "mac", best.Node)}
+		links[key(best, remote)] = &Link{A: best, B: remote}
 	}
 
 	ids := make([]string, 0, len(unmanaged))
@@ -537,6 +615,10 @@ func Build(devs []Device) *Graph {
 		sort.SliceStable(n.Addresses, func(a, b int) bool { return rank(n.Addresses[a]) < rank(n.Addresses[b]) })
 		if len(n.Addresses) > 0 {
 			n.Address = n.Addresses[0]
+			// An address says more than a MAC address does.
+			if n.Found != "" {
+				n.Label = strings.Trim(n.Address, "[]")
+			}
 		}
 		g.Nodes = append(g.Nodes, *n)
 	}

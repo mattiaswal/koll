@@ -27,6 +27,14 @@ const (
 type Network struct {
 	Devices []*Device
 	hosts   int
+	quiet   []quiet
+}
+
+// quiet is a host that does not speak LLDP, on port of sw.
+type quiet struct {
+	host *Device
+	sw   *Device
+	port string
 }
 
 type Device struct {
@@ -101,6 +109,7 @@ type Device struct {
 	Country string
 
 	index  int
+	net    *Network
 	wifi   map[string]*radio // wifi ports by name
 	radios map[string]*phy   // wifi radios by name
 	keys   map[string]obj    // symmetric keys in the keystore by name
@@ -178,7 +187,7 @@ func New() *Network { return &Network{} }
 
 // Add creates a device with ports e1..eN.
 func (n *Network) Add(name string, ports int) *Device {
-	d := &Device{Name: name, index: len(n.Devices) + 1, peers: map[string]peer{}, wifi: map[string]*radio{}, sw: newSoftware()}
+	d := &Device{Name: name, index: len(n.Devices) + 1, net: n, peers: map[string]peer{}, wifi: map[string]*radio{}, sw: newSoftware()}
 	for i := 1; i <= ports; i++ {
 		d.Ports = append(d.Ports, fmt.Sprintf("e%d", i))
 	}
@@ -219,6 +228,95 @@ func (n *Network) Host(name string, sw *Device, port string) {
 	n.hosts++
 	h := &Device{Name: name, index: 100 + n.hosts}
 	sw.peers[port] = peer{h, "eth0"}
+}
+
+// Quiet plugs in an end device that does not speak LLDP. The switches
+// only know it by the MAC address their bridges learn. It gives the MAC
+// address.
+func (n *Network) Quiet(sw *Device, port string) string {
+	n.hosts++
+	h := &Device{index: 100 + n.hosts}
+	n.quiet = append(n.quiet, quiet{h, sw, port})
+	return h.chassisMAC()
+}
+
+// Client puts a station that does not speak LLDP, such as a phone, on
+// the access point on ap. It gives the MAC address.
+func (n *Network) Client(ap *Device, ssid string) string {
+	if ap.wifi["wlan0"] == nil {
+		ap.Ports = append(ap.Ports, "wlan0")
+		ap.wifi["wlan0"] = &radio{ssid: ssid}
+		ap.ifcfg["wlan0"] = obj{"name": "wlan0", "type": "infix-if-type:wifi"}
+	}
+	n.hosts++
+	h := &Device{index: 100 + n.hosts}
+	ap.wifi["wlan0"].stations = append(ap.wifi["wlan0"].stations, h)
+	return h.wlanMAC()
+}
+
+// toward is the port of d that leads to device to, empty when there is
+// no way there.
+func (d *Device) toward(to *Device) string {
+	seen := map[*Device]bool{d: true}
+	type step struct {
+		dev   *Device
+		first string
+	}
+	queue := []step{{d, ""}}
+	for len(queue) > 0 {
+		at := queue[0]
+		queue = queue[1:]
+		if at.dev == to {
+			return at.first
+		}
+		for _, p := range at.dev.Ports {
+			pe, ok := at.dev.peers[p]
+			if !ok || seen[pe.dev] {
+				continue
+			}
+			seen[pe.dev] = true
+			first := at.first
+			if first == "" {
+				first = p
+			}
+			queue = append(queue, step{pe.dev, first})
+		}
+	}
+	return ""
+}
+
+// fdb is the MAC table of bridge br: the bridge itself, the neighbor on
+// each of its ports, the stations of its access point, and the quiet
+// hosts on the port that leads to them.
+func (d *Device) fdb(br string) []obj {
+	in := func(port string) bool {
+		bp, _ := d.ifcfg[port]["infix-interfaces:bridge-port"].(obj)
+		return bp != nil && bp["bridge"] == br
+	}
+	out := []obj{{"address": d.chassisMAC(), "port": br, "state": "local"}}
+	add := func(mac, port string) {
+		if port != "" && in(port) {
+			out = append(out, obj{"address": mac, "vid": 1, "port": port, "state": "dynamic", "age": 3})
+		}
+	}
+	for _, p := range d.Ports {
+		if pe, ok := d.peers[p]; ok {
+			add(pe.dev.chassisMAC(), p)
+		}
+		if w := d.wifi[p]; w != nil {
+			for _, s := range w.stations {
+				add(s.wlanMAC(), p)
+			}
+		}
+	}
+	for _, q := range d.net.quiet {
+		port := q.port
+		if q.sw != d {
+			port = d.toward(q.sw)
+		}
+		add(q.host.chassisMAC(), port)
+	}
+	return out
 }
 
 // Wifi puts station sta on an access point on ap. Both get a wlan0
@@ -319,6 +417,9 @@ func Lab() *Network {
 	n.Host("pc3", sw["access4"], "e5")
 	n.Host("pc4", sw["access5"], "e5")
 	n.Host("printer1", sw["access5"], "e6")
+	// Two phones, which do not speak LLDP.
+	n.Client(sw["access4"], "backhaul")
+	n.Client(sw["access4"], "backhaul")
 	return n
 }
 
@@ -995,6 +1096,16 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if br, ok := strings.CutPrefix(r.URL.Path, "/restconf/data/ietf-interfaces:interfaces/interface="); ok && r.Method == http.MethodPost {
+		br, ok = strings.CutSuffix(br, "/infix-interfaces:bridge/get-forwarding-database")
+		if t, _ := d.ifcfg[br]["type"].(string); !ok || !strings.HasSuffix(t, ":bridge") {
+			fail(w, http.StatusNotFound, "invalid-value", "no such action")
+			return
+		}
+		w.Header().Set("Content-Type", "application/yang-data+json")
+		json.NewEncoder(w).Encode(obj{"infix-interfaces:output": obj{"entry": d.fdb(br)}})
+		return
+	}
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/restconf/operations/infix-system:install-bundle":
 		var in struct {

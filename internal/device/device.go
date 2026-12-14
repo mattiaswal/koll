@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"reflect"
 	"slices"
 	"sort"
@@ -38,6 +39,10 @@ type Info struct {
 	// Heard is not sent to the page. It is there to find more
 	// addresses for a neighbor than the one it advertises.
 	Heard []Heard `json:"-"`
+	// Learned is not sent to the page either. It is the MAC addresses
+	// the bridges have learned, each with the port it is behind. Empty
+	// for a device that does not let its MAC table be read.
+	Learned []Learned `json:"-"`
 	// Software is nil for a device that does not report it.
 	Software *Software `json:"software,omitempty"`
 	// Config is "saved" when the running config is the same as the
@@ -278,6 +283,45 @@ type Heard struct {
 	MAC string `json:"mac"`
 }
 
+// Learned is a line of the MAC table of a bridge: an address that
+// frames have come from, and the port they came in on.
+type Learned struct {
+	MAC  string `json:"mac"`
+	Port string `json:"port"`
+}
+
+// learned reads the MAC table of bridge. Infix has it as an action,
+// since the table is not operational data. The addresses of the device
+// itself, the static ones and the group addresses are left out.
+func learned(ctx context.Context, c *restconf.Client, bridge string) []Learned {
+	var fdb struct {
+		Entry []struct {
+			Address string `json:"address"`
+			Port    string `json:"port"`
+			State   string `json:"state"`
+		} `json:"entry"`
+	}
+	path := "ietf-interfaces:interfaces/interface=" + url.PathEscape(bridge) + "/infix-interfaces:bridge/get-forwarding-database"
+	if err := c.Action(ctx, path, &fdb); err != nil {
+		return nil
+	}
+	var out []Learned
+	seen := map[Learned]bool{}
+	for _, e := range fdb.Entry {
+		l := Learned{MAC: NormMAC(e.Address), Port: e.Port}
+		if e.State != "dynamic" || l.Port == "" || l.Port == bridge || len(l.MAC) != 17 || seen[l] {
+			continue
+		}
+		// The lowest bit of the first byte is set in a group address.
+		if b, err := strconv.ParseUint(l.MAC[:2], 16, 8); err != nil || b&1 != 0 {
+			continue
+		}
+		seen[l] = true
+		out = append(out, l)
+	}
+	return out
+}
+
 // Probe reads Info from a device. Only the hostname and interface reads
 // are required to succeed. Hardware and LLDP are optional models.
 func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
@@ -385,6 +429,15 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 	sort.Slice(info.Interfaces, func(a, b int) bool {
 		return natLess(info.Interfaces[a].Name, info.Interfaces[b].Name)
 	})
+	// Optional. An older Infix does not have the action, and then only
+	// what speaks LLDP or is on wifi is found.
+	if info.Driver == DriverInfix {
+		for _, i := range info.Interfaces {
+			if i.Type == "bridge" {
+				info.Learned = append(info.Learned, learned(ctx, c, i.Name)...)
+			}
+		}
+	}
 	// Optional. Without it only the addresses in use are known.
 	if conf, err := ConfiguredAddresses(ctx, c); err == nil {
 		for n := range info.Interfaces {

@@ -221,7 +221,9 @@ func (s *Server) Spread(ctx context.Context, from project.Device) {
 				continue
 			}
 			n := nodes[other]
-			if n.Managed {
+			// What is only known by its MAC address is a phone or a
+			// PC as a rule, and is not sent the password.
+			if n.Managed || n.Found != "" {
 				continue
 			}
 			var addrs []string
