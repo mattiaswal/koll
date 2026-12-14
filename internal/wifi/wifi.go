@@ -939,12 +939,26 @@ func (dp *DevicePlan) pending() bool {
 	return dp.hop != nil && dp.hop.Edit() != nil
 }
 
+// writeTimeout is how long an access point may take to answer a change.
+const writeTimeout = 90 * time.Second
+
+// VerifyWait is how long an access point may take to show with its
+// SSID. A radio that gets one more interface starts again, and that
+// takes far longer than a bridge takes to move a port. A variable, so
+// the tests do not have to sit it out.
+var VerifyWait = 90 * time.Second
+
 func (dp *DevicePlan) write(ctx context.Context, c *restconf.Client) error {
 	if !dp.AP {
 		return dp.hop.Write(ctx, c, dp.VID)
 	}
 	// The passphrase, the radio and the interfaces go in one change,
 	// since each of them is refused without the others.
+	//
+	// The device answers when the radios are up again with the change,
+	// which takes longer than reading it does. A request that is given
+	// up on is reported as failed while the device carries on with it.
+	c.SetTimeout(writeTimeout)
 	if err := c.Patch(ctx, "/ds/ietf-datastores:running", dp.edit); err != nil {
 		return err
 	}
@@ -970,7 +984,7 @@ type operIf struct {
 // with the SSID. A device can take the configuration and still not
 // start the radio.
 func (dp *DevicePlan) verify(ctx context.Context, c *restconf.Client) error {
-	deadline := time.Now().Add(vlan.VerifyWait)
+	deadline := time.Now().Add(VerifyWait)
 	for {
 		var oper struct {
 			Interfaces struct {
@@ -996,7 +1010,7 @@ func (dp *DevicePlan) verify(ctx context.Context, c *restconf.Client) error {
 			return fmt.Errorf("the device took the configuration but did not put it into effect: %s. "+
 				"Its configuration and what it does now differ. The log on the device says why", missing)
 		}
-		time.Sleep(vlan.VerifyWait / 16)
+		time.Sleep(VerifyWait / 64)
 	}
 }
 

@@ -10,7 +10,7 @@ import (
 
 	"github.com/mattiaswal/koll/internal/server"
 	"github.com/mattiaswal/koll/internal/sim"
-	"github.com/mattiaswal/koll/internal/vlan"
+	"github.com/mattiaswal/koll/internal/wifi"
 )
 
 type wifiPlan struct {
@@ -362,8 +362,8 @@ func TestSSIDVLANPerAccessPoint(t *testing.T) {
 // A device that takes the config and does not start the access point
 // is a failure, and the next device is left alone.
 func TestSSIDNotPutIntoEffect(t *testing.T) {
-	defer func(d time.Duration) { vlan.VerifyWait = d }(vlan.VerifyWait)
-	vlan.VerifyWait = 200 * time.Millisecond
+	defer func(d time.Duration) { wifi.VerifyWait = d }(wifi.VerifyWait)
+	wifi.VerifyWait = 200 * time.Millisecond
 	s, n, ids := radios(t)
 	dev(n, "access1").StuckDataplane = true
 	req := map[string]any{
