@@ -419,7 +419,9 @@ What the look of a device says:
 | Red all around | It has a critical alarm. |
 | Dot at the lower corner | Its running config is not saved to startup. |
 | Red frame | It does not answer. |
-| Blue ring | It is on the path of the VLAN you are setting up, or on the IP network you picked in the list. |
+| Orange frame | It is the one you picked. |
+| Orange ring | It is on the path of the VLAN you are setting up, or on the IP network you picked in the list. |
+| Dashed frame | It is not managed. |
 
 And a link:
 
@@ -428,6 +430,9 @@ And a link:
 | Label | The VLANs it carries, and for wifi the network name and signal. |
 | At the ends | The port names, when the map is zoomed in, and on the links of a picked device. A device that is not managed has only the MAC address it was heard from, which is shown when the link is picked. |
 | Dotted | A wifi link. |
+| Thin and pale | It goes to a device that is not managed. |
+| Orange | It is picked, or it goes to the device you picked. |
+| Thick and orange | It is on the path of the VLAN you are setting up. |
 | Dashed in the warning colour | Some VLAN does not get across it. |
 
 ### Links
