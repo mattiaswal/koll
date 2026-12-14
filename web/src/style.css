@@ -1,67 +1,70 @@
-/* The colours. One accent, taken from Jack, for what can be pressed and
-   what is picked in the page. What is marked on the map has a colour of
-   its own, so it is not taken for an alarm. The alarms have theirs. */
+/* The colours. A drawing sheet: dark blue ink in thin lines on a pale
+   ground, nothing rounded and nothing that casts a shadow. One accent,
+   taken from Jack, for what can be pressed, what is picked and the path
+   that is being set up. The alarms have colours of their own. */
 :root {
   color-scheme: light;
-  --bg: #f3f4f7;
-  --surface: #ffffff;
-  --raised: #ffffff;
-  --hover: #eef0f4;
-  --text: #171c26;
-  --muted: #636d7e;
-  --line: #e0e4ea;
-  --dot: #d3d8e0;
-  --accent: #d9480f;
-  --accent-soft: #fdebe2;
+  --bg: #f3f5f8;
+  --surface: #fcfdfe;
+  --raised: #fcfdfe;
+  --hover: #e4eaf2;
+  --text: #10294b;
+  --muted: #3f536f;
+  --line: #a9b7cb;
+  --grid: #e1e7ef;
+  --accent: #c8400a;
+  --accent-soft: #fbe9e0;
   --on-accent: #ffffff;
-  --mark: #1f6feb;
+  --mark: #c8400a;
   --ok: #1a7f4b;
   --bad: #c62f2f;
-  --warn: #9a6700;
+  --warn: #8a5a00;
   /* Alarm severities, from worst to least. */
   --sev-critical: #d1242f;
-  --sev-major: #e36209;
-  --sev-minor: #bf8700;
-  --sev-warning: #a39100;
-  --sev-indeterminate: #7d8794;
-  --shadow: 0 1px 2px rgb(16 24 40 / .06), 0 8px 24px rgb(16 24 40 / .10);
-  --radius: 10px;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  --sev-major: #c2410c;
+  --sev-minor: #9a6700;
+  --sev-warning: #7d6f00;
+  --sev-indeterminate: #5f6b7a;
+  /* What is written on an alarm colour. */
+  --on-sev: #ffffff;
+  --mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font: 14px/1.45 "Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 /* Dark, when the system is and the user has not said light, or when
    the user has said dark. The two blocks hold the same. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme=light]) {
     color-scheme: dark;
-    --bg: #0f1318; --surface: #171c23; --raised: #1e242d; --hover: #232a35;
-    --text: #e6e9ee; --muted: #94a0b3; --line: #2a323e; --dot: #252c37;
-    --accent: #ff8a3d; --accent-soft: #3a2415; --on-accent: #1b1006; --mark: #6ea8ff;
-    --ok: #4cc38a; --bad: #f47067; --warn: #d4a72c;
-    --sev-critical: #ff6b6b; --sev-major: #f0883e; --sev-minor: #d4a72c; --sev-warning: #cdbd3c; --sev-indeterminate: #94a0b3;
-    --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 10px 28px rgb(0 0 0 / .45);
+    --bg: #0b1626; --surface: #101d31; --raised: #101d31; --hover: #172942;
+    --text: #e8effb; --muted: #a6b8d4; --line: #3b5173; --grid: #15253d;
+    --accent: #ff8a3d; --accent-soft: #2b2218; --on-accent: #0b1626; --mark: #ff8a3d;
+    --ok: #4cc38a; --bad: #ff4f5e; --warn: #e0b341;
+    --sev-critical: #ff4f5e; --sev-major: #f0883e; --sev-minor: #d4a72c; --sev-warning: #cdbd3c; --sev-indeterminate: #a6b8d4; --on-sev: #0b1626;
   }
 }
 :root[data-theme=dark] {
   color-scheme: dark;
-  --bg: #0f1318; --surface: #171c23; --raised: #1e242d; --hover: #232a35;
-  --text: #e6e9ee; --muted: #94a0b3; --line: #2a323e; --dot: #252c37;
-  --accent: #ff8a3d; --accent-soft: #3a2415; --on-accent: #1b1006; --mark: #6ea8ff;
-  --ok: #4cc38a; --bad: #f47067; --warn: #d4a72c;
-  --sev-critical: #ff6b6b; --sev-major: #f0883e; --sev-minor: #d4a72c; --sev-warning: #cdbd3c; --sev-indeterminate: #94a0b3;
-  --shadow: 0 1px 2px rgb(0 0 0 / .4), 0 10px 28px rgb(0 0 0 / .45);
+  --bg: #0b1626; --surface: #101d31; --raised: #101d31; --hover: #172942;
+  --text: #e8effb; --muted: #a6b8d4; --line: #3b5173; --grid: #15253d;
+  --accent: #ff8a3d; --accent-soft: #2b2218; --on-accent: #0b1626; --mark: #ff8a3d;
+  --ok: #4cc38a; --bad: #ff4f5e; --warn: #e0b341;
+  --sev-critical: #ff4f5e; --sev-major: #f0883e; --sev-minor: #d4a72c; --sev-warning: #cdbd3c; --sev-indeterminate: #a6b8d4; --on-sev: #0b1626;
 }
+/* The small headings and the heads of tables: capitals in the fixed
+   width face. */
+h3, th, .chip small { font: 600 11px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--text); }
 svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .mono { font-family: var(--mono); font-size: .93em; }
+h2 { letter-spacing: 0; }
 
 /* What can be typed in and pressed. */
 input, button, select {
   font: inherit; color: inherit; padding: 6px 11px;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); border: 1px solid var(--text); border-radius: 0;
   transition: background-color .15s, border-color .15s, box-shadow .15s, color .15s;
 }
 input { width: 150px; }
@@ -70,6 +73,7 @@ button { cursor: pointer; }
 button:hover:not(:disabled) { background: var(--hover); }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+input[type=checkbox], input[type=radio] { accent-color: var(--text); }
 button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
 button.attention { border-color: var(--warn); color: var(--warn); }
 button.icon { padding: 6px; display: inline-flex; }
@@ -79,31 +83,33 @@ form { display: flex; flex-wrap: wrap; gap: 6px; }
    few things that are wanted all the time. */
 header {
   display: flex; align-items: center; gap: 10px 14px; z-index: 5;
-  padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--line);
+  padding: 6px 14px; background: var(--surface); border-bottom: 1px solid var(--text);
 }
 #logo { width: 28px; height: 28px; }
-h1 { font-size: 17px; margin: 0 0 0 -6px; letter-spacing: .01em; }
-#project { color: var(--muted); padding: 2px 9px; border-radius: 999px; background: var(--hover); font-size: 13px; }
+h1 { font: 600 15px var(--mono); margin: 0 0 0 -4px; letter-spacing: .14em; text-transform: uppercase; }
+#project { color: var(--muted); font: 12px var(--mono); }
 #project:empty { display: none; }
 #find { position: relative; display: flex; align-items: center; margin-left: 8px; color: var(--muted); }
 #find > svg { position: absolute; left: 9px; width: 16px; height: 16px; pointer-events: none; }
-#search { width: 230px; padding-left: 31px; background: var(--bg); border-color: transparent; color: var(--text); }
-#search:focus { background: var(--surface); border-color: var(--line); }
+#search { width: 260px; padding-left: 31px; background: none; border-color: transparent; border-bottom-color: var(--line); color: var(--text); }
+#search:focus { border-bottom-color: var(--text); }
 #hits {
   position: absolute; top: calc(100% + 6px); left: 0; min-width: 100%; width: max-content; max-width: 420px; padding: 5px;
-  background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+  background: var(--raised); border: 1px solid var(--text); border-radius: 0;
 }
 #hits button { display: flex; gap: 12px; justify-content: space-between; width: 100%; border: 0; background: none; text-align: left; color: var(--text); }
 #hits button.at, #hits button:hover { background: var(--hover); }
 #hits small { color: var(--muted); font-family: var(--mono); }
 #hits p { margin: 6px 10px; color: var(--muted); }
-#chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* The counts, as the title block in the corner of a drawing. */
+#chips { position: absolute; right: 0; bottom: 0; z-index: 2; display: flex; background: var(--surface); border-top: 1px solid var(--text); }
+#chips:empty { display: none; }
 .chip {
-  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 13px;
-  background: var(--hover); border: 0; color: var(--text); white-space: nowrap;
+  display: block; padding: 5px 12px; border: 0; border-left: 1px solid var(--text); border-radius: 0; background: none;
+  text-align: left; font: 500 13px var(--mono); color: var(--c, var(--text)); white-space: nowrap;
 }
-.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c, var(--muted)); }
-button.chip:hover:not(:disabled) { background: var(--line); }
+.chip small { display: block; color: var(--muted); }
+button.chip:hover:not(:disabled) { background: var(--hover); }
 header .actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 #busy { color: var(--muted); font-size: 13px; display: inline-flex; align-items: center; gap: 7px; }
 #busy::before {
@@ -117,46 +123,47 @@ main { flex: 1; display: flex; min-height: 0; }
 
 /* The rail: where to look, and under that what can be done. */
 #rail {
-  flex: none; width: 214px; overflow-y: auto; padding: 10px 8px;
+  flex: none; width: 214px; overflow-y: auto; padding: 10px 0;
   display: flex; flex-direction: column; gap: 2px;
-  background: var(--surface); border-right: 1px solid var(--line);
+  background: var(--surface); border-right: 1px solid var(--text);
 }
-#rail h3 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 16px 10px 4px; }
+#rail h3 { color: var(--muted); margin: 18px 14px 6px; }
 #rail button {
-  display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px;
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 14px;
   border: 0; background: none; text-align: left; color: var(--text);
 }
 #rail button svg { color: var(--muted); }
 #rail button:hover:not(:disabled) { background: var(--hover); }
 #rail button[hidden] { display: none; }
-#rail button.view.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-#rail button.view.on svg { color: var(--accent); }
+#rail button.view.on, #rail button.view.on:hover { background: var(--text); color: var(--surface); font-weight: 600; }
+#rail button.view.on svg { color: var(--surface); }
 #rail b {
-  margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; text-align: center;
-  font-size: 12px; font-weight: 600; color: #fff; background: var(--c, var(--muted));
+  margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 0; text-align: center;
+  font: 600 11px/17px var(--mono); color: var(--on-sev); background: var(--c, var(--muted));
 }
 
 #left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#stage { flex: 1; min-height: 0; position: relative; display: flex; }
+#stage { flex: 1; min-height: 0; display: flex; }
+#views { flex: 1; min-width: 0; position: relative; display: flex; }
 .pane { flex: 1; min-width: 0; display: none; }
 main[data-view=map] #mapwrap,
 main[data-view=devices] #devices-view,
 main[data-view=alarms] #alarms-view,
 main[data-view=networks] #networks-view { display: block; }
 
-/* The map, on a grid of dots that follows it. */
+/* The map, on squared paper that follows it. */
 #mapwrap { position: relative; overflow: hidden; }
-#map { position: absolute; inset: 0; background-image: radial-gradient(var(--dot) 1.2px, transparent 1.3px); background-size: 24px 24px; }
+#map { position: absolute; inset: 0; background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px); background-size: 24px 24px; }
 #badges { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .badge {
-  position: absolute; left: 0; top: 0; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px;
-  font-size: 11px; font-weight: 700; line-height: 19px; text-align: center; color: #fff;
+  position: absolute; left: 0; top: 0; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 0;
+  font: 600 11px/19px var(--mono); text-align: center; color: var(--on-sev);
   background: var(--c); box-shadow: 0 0 0 2px var(--bg); will-change: transform;
 }
 .badge.dot { min-width: 11px; width: 11px; height: 11px; padding: 0; }
 #tip {
   position: absolute; z-index: 4; pointer-events: none; max-width: 300px; padding: 8px 11px;
-  background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); font-size: 13px;
+  background: var(--raised); border: 1px solid var(--text); border-radius: 0; font-size: 13px;
 }
 #tip b { display: block; }
 #tip div { color: var(--muted); }
@@ -165,14 +172,17 @@ main[data-view=networks] #networks-view { display: block; }
 #choose-list { display: block; width: 100%; margin-top: 3px; font-size: 14px; }
 #choose-new[hidden] { display: none; }
 #maptools, #zoom { position: absolute; left: 12px; z-index: 2; }
-#maptools { top: 12px; display: flex; gap: 8px; }
-#maptools button { display: inline-flex; align-items: center; gap: 7px; box-shadow: var(--shadow); }
+#maptools { top: 12px; display: flex; }
+#maptools button + button { margin-left: -1px; }
+#maptools button { display: inline-flex; align-items: center; gap: 7px; }
 #maptools button[hidden] { display: none; }
-#zoom { box-shadow: var(--shadow); }
-#zoom { bottom: 12px; display: flex; flex-direction: column; border-radius: 8px; }
+#others-filter { width: 276px; margin-left: -1px; font-family: var(--mono); font-size: 13px; }
+#others-filter[hidden], #others-count[hidden] { display: none; }
+#others-count { align-self: center; margin-left: 8px; padding: 1px 6px; background: var(--bg); font: 12px var(--mono); color: var(--muted); }
+#zoom { bottom: 12px; display: flex; flex-direction: column; border-radius: 0; }
 #zoom button { border-radius: 0; margin-top: -1px; }
-#zoom button:first-child { border-radius: 8px 8px 0 0; margin-top: 0; }
-#zoom button:last-child { border-radius: 0 0 8px 8px; }
+#zoom button:first-child { border-radius: 0; margin-top: 0; }
+#zoom button:last-child { border-radius: 0; }
 #empty {
   position: absolute; inset: 0; z-index: 3; margin: auto; width: 380px; max-width: calc(100% - 32px); height: max-content;
   text-align: center; color: var(--muted);
@@ -182,13 +192,13 @@ main[data-view=networks] #networks-view { display: block; }
 #empty p { margin: 0 0 16px; }
 
 /* The lists: the same network as on the map, to sort and to read. */
-.list { overflow: auto; padding: 18px 22px; }
+.list { overflow: auto; padding: 18px 22px 56px; }
 .listhead { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
-.listhead h2 { font-size: 18px; margin: 0; }
+.listhead h2 { font: 600 18px var(--mono); margin: 0; }
 .listhead input { width: 220px; }
-.list table { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); border-collapse: separate; border-spacing: 0; overflow: hidden; }
+.list table { background: var(--surface); border: 1px solid var(--line); border-radius: 0; border-collapse: separate; border-spacing: 0; overflow: hidden; }
 .list th, .list td { padding: 9px 14px; }
-.list th { background: var(--surface); position: sticky; top: 0; cursor: default; user-select: none; white-space: nowrap; }
+.list th { background: var(--surface); position: sticky; top: 0; cursor: default; user-select: none; white-space: nowrap; border-bottom-color: var(--text); }
 .list th.sort { cursor: pointer; }
 .list th.sort:hover { color: var(--text); }
 .list tr:last-child td { border-bottom: 0; }
@@ -196,24 +206,17 @@ main[data-view=networks] #networks-view { display: block; }
 .list tr.open td { background: var(--accent-soft); color: inherit; }
 .list tr.sub td { background: var(--bg); padding-left: 28px; }
 .pill {
-  display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  display: inline-block; padding: 1px 7px; border-radius: 0; font: 500 12px var(--mono); white-space: nowrap;
   color: var(--c, var(--muted)); background: color-mix(in srgb, var(--c, var(--muted)) 14%, transparent);
 }
 
-/* The panel: what is picked, and what is being done. On the map it lies
-   over the map and is only there when it has something. Beside a list
-   it stands next to it. It is as wide as its widest table needs, within
-   limits, and never narrower than it has been, see --panel-min, so that
-   it does not jump when the content gets narrower again. */
-#panelwrap { position: relative; display: flex; flex: none; max-width: 60vw; }
+/* The panel: what is picked, and what is being done. It stands beside
+   the view and is only there when it has something. It is as wide as
+   its widest table needs, within limits, and never narrower than it has
+   been, see --panel-min, so that it does not jump when the content gets
+   narrower again. */
+#panelwrap { position: relative; display: flex; flex: none; max-width: 60vw; border-left: 1px solid var(--text); }
 #panelwrap:has(#panel:empty) { display: none; }
-main[data-view=map] #panelwrap {
-  position: absolute; top: 12px; right: 12px; bottom: 12px; z-index: 3; max-width: calc(100% - 24px);
-  border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden;
-  animation: slide .16s ease-out;
-}
-main:not([data-view=map]) #panelwrap { border-left: 1px solid var(--line); }
-@keyframes slide { from { opacity: 0; transform: translateX(10px); } }
 #panel {
   width: min-content; min-width: var(--panel-min, 420px); overflow: auto; padding: 16px 18px;
   /* Room for the vertical scrollbar is always there. Otherwise it takes
@@ -226,28 +229,31 @@ main:not([data-view=map]) #panelwrap { border-left: 1px solid var(--line); }
    easy to catch. */
 #grip { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; z-index: 2; cursor: col-resize; transition: background-color .15s; }
 #grip:hover, #grip.dragging { background: var(--accent); opacity: .5; }
-#panel h2 { font-size: 16px; margin: 0 0 10px; overflow-wrap: anywhere; }
-#panel h3 { font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin: 16px 0 4px; }
+#panel h2 { font: 600 20px var(--mono); margin: 0 0 10px; overflow-wrap: anywhere; }
+#panel h3 { color: var(--muted); margin: 18px 0 6px; }
 #panel .error { color: var(--bad); overflow-wrap: anywhere; }
 #panel .title { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 #panel .title button { padding: 0 8px; border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1.3; }
 #panel .title button:hover { background: var(--hover); color: var(--text); }
-dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0 0 12px; }
+dl { display: grid; grid-template-columns: auto 1fr; margin: 0 0 12px; border-top: 1px solid var(--text); }
+dt, dd { padding: 5px 0; border-bottom: 1px solid var(--line); }
+dt { padding-right: 14px; }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-variant-numeric: tabular-nums; }
 table.wide td, table.wide th { white-space: nowrap; }
 th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); }
-th { color: var(--muted); font-weight: 500; font-size: 13px; }
+th { color: var(--muted); }
+td, dd { font-family: var(--mono); font-size: 13px; }
 tr.warn td { color: var(--warn); }
 tr.pick { cursor: pointer; }
 tr.pick:hover td, tr.open td { color: var(--accent); }
 tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
-td button { padding: 1px 8px; border-radius: 6px; }
+td button { padding: 1px 8px; border-radius: 0; }
 
 /* Something that is being done has a box of its own in the panel. */
 #vlanbox, #netbox, #wifibox, #addrbox, #unusedbox, .filebox {
-  border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 14px; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 0; padding: 12px 14px; margin-bottom: 14px; background: var(--bg);
 }
 :is(#vlanbox, #netbox, #wifibox, #addrbox, #unusedbox, .filebox) h2 { margin-bottom: 6px; }
 :is(#vlanbox, #netbox, #wifibox, #addrbox) ul { margin: 0 0 6px; padding-left: 18px; }
@@ -293,24 +299,24 @@ td button { padding: 1px 8px; border-radius: 6px; }
 .up { color: var(--ok); }
 .down { color: var(--muted); }
 
-#console { height: 42%; min-height: 160px; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+#console { height: 42%; min-height: 160px; display: flex; flex-direction: column; border-top: 1px solid var(--text); }
 #console[hidden] { display: none; }
 #console-bar {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 4px 8px 4px 16px; background: var(--surface); border-bottom: 1px solid var(--line);
+  padding: 4px 8px 4px 16px; background: var(--surface); border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 13px;
 }
 #console-bar button { padding: 2px 9px; }
 #term { flex: 1; min-height: 0; padding: 6px 0 0 8px; background: #000; }
 
 dialog {
   width: 400px; max-width: calc(100vw - 32px); padding: 20px 22px;
-  background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow);
+  background: var(--raised); color: var(--text); border: 1px solid var(--text); border-radius: 0;
 }
 dialog[open] { animation: pop .16s ease-out; }
 @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.98); } }
 dialog::backdrop { background: rgb(8 12 20 / .45); }
 dialog form { display: block; }
-dialog h2 { font-size: 17px; margin: 0 0 12px; }
+dialog h2 { font: 600 17px var(--mono); margin: 0 0 12px; }
 dialog p { margin: 0 0 10px; overflow-wrap: anywhere; }
 dialog label { display: block; margin-bottom: 10px; color: var(--muted); font-size: 13px; }
 dialog label input { display: block; width: 100%; margin-top: 3px; font-size: 14px; color: var(--text); background: var(--bg); }
@@ -322,10 +328,10 @@ dialog .error:empty { display: none; }
 /* What the tool has to say comes up at the bottom, and goes away. */
 #toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 50; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
 .toast {
-  pointer-events: auto; max-width: min(640px, calc(100vw - 32px)); padding: 9px 14px; border-radius: 10px; overflow-wrap: anywhere;
-  background: var(--text); color: var(--bg); box-shadow: var(--shadow); cursor: pointer; animation: rise .18s ease-out; transition: opacity .25s;
+  pointer-events: auto; max-width: min(640px, calc(100vw - 32px)); padding: 9px 14px; border-radius: 0; overflow-wrap: anywhere;
+  background: var(--text); color: var(--bg); cursor: pointer; font-family: var(--mono); font-size: 13px; animation: rise .18s ease-out; transition: opacity .25s;
 }
-.toast.error { background: var(--bad); color: #fff; }
+.toast.error { background: var(--bad); color: var(--on-sev); }
 .toast.out { opacity: 0; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
@@ -339,7 +345,7 @@ dialog .error:empty { display: none; }
 @media (max-width: 700px) {
   header { flex-wrap: wrap; }
   #stage { flex-direction: column; }
-  main[data-view] #panelwrap { position: static; max-width: none; max-height: 50%; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
+  #panelwrap { max-width: none; max-height: 50%; border: 0; border-top: 1px solid var(--text); }
   #panel { width: auto; min-width: 0; }
   #grip { display: none; }
 }

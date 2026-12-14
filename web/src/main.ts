@@ -3,6 +3,8 @@ import fcose from "cytoscape-fcose";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import "@fontsource-variable/geist/wght.css";
+import "@fontsource-variable/geist-mono/wght.css";
 import jack from "./jack.png";
 import * as api from "./api";
 
@@ -202,10 +204,7 @@ const cy = cytoscape({
 let autoView = false;
 function fitView() {
   cy.resize();
-  // The panel lies over the right of the map when it has something.
-  // The network is shown in what is left.
-  const over = $("#panelwrap").offsetWidth;
-  const pad = 60, room = over && over < cy.width() - 300 ? over + 12 : 0;
+  const pad = 60, room = 0;
   const bb = cy.elements().boundingBox();
   const w = cy.width() - room - 2 * pad, h = cy.height() - 2 * pad;
   if (bb.w > 0 && bb.h > 0 && w > 0 && h > 0) {
@@ -252,35 +251,37 @@ function hostKind(n: api.Node, links: number) {
 const hostIcon = (kind: string) =>
   "data:image/svg+xml," +
   encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="-5 -5 34 34" fill="none" stroke="${css("--muted")}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${hostShapes[kind]}</svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="-5 -5 34 34" fill="none" stroke="${css("--text")}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${hostShapes[kind]}</svg>`,
   );
 
 // A device is a tile with its name under it. What more there is to say
 // about it is said beside the tile: the number of alarms in a badge at
 // its corner, see makeBadges, and the rest when the pointer is on it.
 // Colour on the tile itself is kept for what must not be missed.
+const mono = "Geist Mono Variable, ui-monospace, monospace";
 function applyStyle() {
   cy.style([
     {
       selector: "node",
       style: {
-        shape: "round-rectangle",
-        width: 54,
-        height: 40,
+        shape: "rectangle",
+        width: 52,
+        height: 44,
         label: "data(label)",
         "text-valign": "bottom",
         "text-margin-y": 7,
         "text-wrap": "wrap",
-        "font-size": 13,
-        "font-weight": 600,
+        "font-family": mono,
+        "font-size": 12,
+        "font-weight": 500,
         color: css("--text"),
         "text-background-color": css("--bg"),
-        "text-background-opacity": 0.8,
+        "text-background-opacity": 0.85,
         "text-background-padding": "2px",
-        "text-background-shape": "roundrectangle",
+        "text-background-shape": "rectangle",
         "background-color": css("--surface"),
         "border-width": 1.5,
-        "border-color": css("--muted"),
+        "border-color": css("--text"),
       },
     },
     { selector: "node.error", style: { "border-color": css("--bad"), "border-width": 2.5 } },
@@ -289,11 +290,12 @@ function applyStyle() {
       style: {
         width: 38,
         height: 30,
-        "border-width": 1,
-        "border-color": css("--line"),
+        "border-width": 1.5,
+        "border-style": "dashed",
+        "border-color": css("--muted"),
         "font-size": 11,
         "font-weight": 400,
-        color: css("--muted"),
+        color: css("--text"),
         "background-fit": "contain",
       },
     },
@@ -337,9 +339,9 @@ function applyStyle() {
     {
       selector: "edge",
       style: {
-        width: 1.6,
-        "line-color": css("--muted"),
-        "line-opacity": 0.75,
+        width: 1.75,
+        "line-color": css("--text"),
+        "line-opacity": 1,
         "curve-style": "bezier",
         label: "data(vlans)",
         "text-rotation": "autorotate",
@@ -348,19 +350,31 @@ function applyStyle() {
         "text-max-width": `${labelWidth}px`,
         "source-text-offset": (e: cytoscape.EdgeSingular) => e.data("aOff") ?? portOffset,
         "target-text-offset": (e: cytoscape.EdgeSingular) => e.data("bOff") ?? portOffset,
+        "font-family": mono,
         "font-size": 10,
         color: css("--muted"),
         "text-background-color": css("--bg"),
         "text-background-opacity": 1,
         "text-background-padding": "2px",
-        "text-background-shape": "roundrectangle",
+        "text-background-shape": "rectangle",
       },
     },
     // The names of the ports are many and small. They are there when
     // the map is looked at from close, and at a picked device, see
     // markPorts.
+    // A network has many phones, and what their links carry would lie
+    // all over each other. It is there when the phone or its link is
+    // picked.
+    { selector: "edge.quiet", style: { label: "" } },
+    { selector: "edge.quiet.said", style: { label: "data(vlans)" } },
     { selector: "edge.ports", style: { "source-label": "data(aPort)", "target-label": "data(bPort)" } },
     { selector: "edge.wifi", style: { "line-style": "dotted", width: 2.5 } },
+    // Their links are thin and pale, so that the network itself, the
+    // links between what is managed, stands out from them.
+    { selector: "edge.quiet", style: { width: 1.25, "line-color": css("--muted"), "line-opacity": 0.8 } },
+    // The links of a picked device are drawn in the colour of what is
+    // picked. That is how to see what is on an access point.
+    { selector: "edge.mine", style: { "line-color": css("--accent"), "line-opacity": 1, width: 2 } },
     { selector: "edge.mismatch", style: { "line-color": css("--warn"), "line-style": "dashed", color: css("--warn"), "line-opacity": 1 } },
     // A picked link shows the ends that are left out to keep the map
     // readable, see shownPort.
@@ -370,13 +384,19 @@ function applyStyle() {
 }
 applyStyle();
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyStyle);
+// The names on the map are drawn before the typeface is there.
+document.fonts.ready.then(applyStyle);
 
 // markPorts decides which links show the names of their ports.
 const portZoom = 1.2;
 function markPorts() {
   const near = cy.zoom() >= portZoom;
   cy.batch(() => {
-    cy.edges().forEach((e) => void e.toggleClass("ports", near || e.connectedNodes(":selected").nonempty()));
+    cy.edges().forEach((e) => {
+      e.toggleClass("ports", near || e.connectedNodes(":selected").nonempty());
+      e.toggleClass("said", e.selected() || e.connectedNodes(".found:selected").nonempty());
+      e.toggleClass("mine", e.connectedNodes(":selected").nonempty());
+    });
   });
 }
 let wasNear = false;
@@ -513,17 +533,64 @@ function placePortLabels() {
 // wifi clients and the hosts the switches have seen. A network with
 // many of them is hard to read otherwise.
 let others = localStorage.getItem("others") !== "hidden";
-const onMap = (n: api.Node) => n.managed || others;
+// Of what is not managed, the map can also show a part: the ones that
+// match every word in the field beside the button. A word is a part of
+// a MAC address, a name or an address, an SSID, the device it was found
+// on, "vlan 77", or how it is known: wifi, wired or lldp. A minus in
+// front of a word leaves out the ones that match it.
+let only = localStorage.getItem("others-filter") ?? "";
+let wanted: ((n: api.Node) => boolean) | null = null;
+function sieve(t: api.Topology): ((n: api.Node) => boolean) | null {
+  const words = only.toLowerCase().replace(/vlan\s+(\d)/g, "vlan:$1").split(/\s+/).filter((w) => w && w !== "-");
+  if (words.length === 0) return null;
+  const label = new Map(t.nodes.map((n) => [n.id, n.label.toLowerCase()]));
+  // What the links of a node say about it: what is at the other end,
+  // the SSID and the VLANs.
+  const said = new Map<string, string[]>();
+  for (const l of t.links) {
+    const what = [...(l.vlans ?? []).map((v) => `vlan:${v.vid}`)];
+    // A client that speaks LLDP is a neighbor, and on wifi all the same.
+    if (l.wifi) what.push("wifi", (l.wifi.ssid ?? "").toLowerCase());
+    for (const [me, peer] of [[l.a.node, l.b.node], [l.b.node, l.a.node]]) {
+      said.set(me, [...(said.get(me) ?? []), label.get(peer) ?? "", ...what]);
+    }
+  }
+  return (n) => {
+    const mac = (n.mac ?? "").toLowerCase();
+    const hay = [n.label.toLowerCase(), mac, mac.replace(/[:-]/g, ""), n.address ?? "", ...(n.addresses ?? []), n.found === "wifi" ? "wifi" : n.found === "mac" ? "wired" : "lldp", ...(said.get(n.id) ?? [])];
+    return words.every((word) => {
+      const not = word[0] === "-";
+      const w = not ? word.slice(1) : word;
+      // A VLAN is the whole number: vlan 7 is not vlan 77.
+      const hit = w.startsWith("vlan:") ? hay.includes(w) : hay.some((h) => h.includes(w));
+      return hit !== not;
+    });
+  };
+}
+const onMap = (n: api.Node) => n.managed || (others && (!wanted || wanted(n)));
 function setOthers(show: boolean) {
   others = show;
   localStorage.setItem("others", show ? "shown" : "hidden");
   render(topo);
 }
+function setOnly(text: string) {
+  only = text;
+  localStorage.setItem("others-filter", text);
+  const field = $<HTMLInputElement>("#others-filter");
+  if (field.value !== text) field.value = text;
+  render(topo);
+}
 function drawOthers() {
-  const n = topo.nodes.filter((n) => !n.managed).length;
+  const all = topo.nodes.filter((n) => !n.managed);
   const btn = $("#others");
-  btn.hidden = n === 0;
-  btn.querySelector("span")!.textContent = others ? "Hide unmanaged" : `Show unmanaged (${n})`;
+  btn.hidden = all.length === 0;
+  btn.querySelector("span")!.textContent = others ? "Hide unmanaged" : `Show unmanaged (${all.length})`;
+  const field = $<HTMLInputElement>("#others-filter");
+  field.hidden = all.length === 0 || !others;
+  if (document.activeElement !== field) field.value = only;
+  const count = $("#others-count");
+  count.hidden = field.hidden || !wanted;
+  count.textContent = `${all.filter(onMap).length} of ${all.length}`;
 }
 // spot is a place around a node that is the same every time for the
 // same id.
@@ -560,20 +627,49 @@ function render(t: api.Topology) {
   const pos = new Map(placed);
   for (const [id, p] of Object.entries(t.layout)) if (!pos.has(id) && t.nodes.some((n) => n.id === id)) pos.set(id, p);
 
+  wanted = sieve(t);
   const nodes = t.nodes.filter(onMap);
   const shown = new Set(nodes.map((n) => n.id));
   const first = cy.nodes().empty();
   const fresh = nodes.filter((n) => !pos.has(n.id));
   const auto = pos.size === 0;
   if (!auto) {
-    fresh.forEach((n, i) => {
-      const link = t.links.find((l) => (l.a.node === n.id && pos.has(l.b.node)) || (l.b.node === n.id && pos.has(l.a.node)));
-      const near = link ? pos.get(link.a.node === n.id ? link.b.node : link.a.node)! : { x: 0, y: 0 };
-      // A phone comes and goes. Its place is not saved, so it has
-      // to come out the same every time.
-      const angle = n.found ? spot(n.id) : (i * 2 * Math.PI) / Math.max(fresh.length, 1) + near.x * 0.01;
+    const peer = (id: string) => {
+      const link = t.links.find((l) => (l.a.node === id && pos.has(l.b.node)) || (l.b.node === id && pos.has(l.a.node)));
+      return link && (link.a.node === id ? link.b.node : link.a.node);
+    };
+    fresh.filter((n) => !n.found).forEach((n, i) => {
+      const at = peer(n.id);
+      const near = at ? pos.get(at)! : { x: 0, y: 0 };
+      const angle = (i * 2 * Math.PI) / Math.max(fresh.length, 1) + near.x * 0.01;
       pos.set(n.id, { x: near.x + 130 * Math.cos(angle), y: near.y + 130 * Math.sin(angle) });
     });
+    // A phone comes and goes, and its place is not saved. The new
+    // ones are spread over the openings around what they were found
+    // on, the widest getting the most, in the order of their names.
+    // So they come out the same every time and do not lie on each
+    // other. Many of them go in two rings.
+    const groups = new Map<string, api.Node[]>();
+    for (const n of fresh.filter((n) => n.found).sort((a, b) => (a.id < b.id ? -1 : 1))) {
+      const at = peer(n.id) ?? "";
+      groups.set(at, [...(groups.get(at) ?? []), n]);
+    }
+    for (const [at, group] of groups) {
+      const near = pos.get(at) ?? { x: 0, y: 0 };
+      const taken = t.links
+        .map((l) => (l.a.node === at ? l.b.node : l.b.node === at ? l.a.node : ""))
+        .filter((id) => id && pos.has(id))
+        .map((id) => Math.atan2(pos.get(id)!.y - near.y, pos.get(id)!.x - near.x))
+        .sort((a, b) => a - b);
+      const gaps = taken.map((a, i) => ({ from: a, size: i + 1 < taken.length ? taken[i + 1] - a : taken[0] + 2 * Math.PI - a, n: 0 }));
+      if (gaps.length === 0) gaps.push({ from: spot(at), size: 2 * Math.PI, n: 0 });
+      for (let i = 0; i < group.length; i++) gaps.reduce((best, g) => (g.size / (g.n + 1) > best.size / (best.n + 1) ? g : best)).n++;
+      const angles = gaps.flatMap((g) => Array.from({ length: g.n }, (_, j) => g.from + (g.size * (j + 1)) / (g.n + 1)));
+      group.forEach((n, i) => {
+        const r = group.length > 10 && i % 2 ? 175 : 115;
+        pos.set(n.id, { x: near.x + r * Math.cos(angles[i]), y: near.y + r * Math.sin(angles[i]) });
+      });
+    }
   }
 
   cy.batch(() => {
@@ -586,6 +682,7 @@ function render(t: api.Topology) {
         classes: [
           !n.managed ? `unmanaged host-${hostKind(n, t.links.filter((l) => l.a.node === n.id || l.b.node === n.id).length)}` : n.error ? "error" : "",
           n.info?.driver === "infix" ? "infix" : "",
+          n.found ? "found" : "",
           alarmClass(n),
         ].join(" "),
       })),
@@ -609,7 +706,7 @@ function render(t: api.Topology) {
           // Spaces in the list, so a long one can wrap onto more lines.
           vlans: [wifiText(l), passing(l).length ? `VLAN ${ranges(passing(l)).replace(/,/g, ", ")}` : ""].filter(Boolean).join(", "),
         },
-        classes: [l.mismatch ? "mismatch" : "", l.wifi ? "wifi" : ""].join(" "),
+        classes: [l.mismatch ? "mismatch" : "", l.wifi ? "wifi" : "", [l.a.node, l.b.node].some((id) => t.nodes.find((n) => n.id === id)?.found) ? "quiet" : ""].join(" "),
       })),
     );
   });
@@ -635,7 +732,7 @@ function render(t: api.Topology) {
   makeBadges();
   placeGrid();
   renderPanel();
-  // The counts in the top bar follow what was just read.
+  // The counts in the corner follow what was just read.
   showStatus();
 }
 
@@ -2729,36 +2826,37 @@ function busy(text?: string) {
   b.textContent = text ?? "";
 }
 
-// showStatus draws the counts in the top bar: how many devices, how
+// showStatus draws the counts in the corner of the view: how many devices, how
 // many alarms, and how many devices that need something done. A count
 // leads to where that is. A note is said beside it.
 function showStatus(note?: string) {
-  const chip = (text: string, colour: string, go: () => void) => {
-    const c = el("button", text, "chip");
-    c.style.setProperty("--c", colour);
+  const chip = (name: string, text: string, colour: string, go: () => void) => {
+    const c = el("button", "", "chip");
+    c.append(el("small", name), text);
+    if (colour) c.style.setProperty("--c", colour);
     c.onclick = go;
     return c;
   };
   const out: HTMLElement[] = [];
   const managed = topo.nodes.filter((n) => n.managed).length;
-  if (managed) out.push(chip(`${managed} ${managed === 1 ? "device" : "devices"}`, "var(--ok)", () => setView("devices")));
+  if (managed) out.push(chip("Devices", String(managed), "", () => setView("devices")));
   const alarmed = alarmNodes();
   const alarms = alarmed.reduce((sum, n) => sum + n.info!.alarms!.length, 0);
   if (alarms) {
     const worst = alarmed.map((n) => n.info!.alarms![0].severity).sort((a, b) => sevRank(a) - sevRank(b))[0];
-    out.push(chip(`${alarms} ${alarms === 1 ? "alarm" : "alarms"}`, `var(--sev-${sevRank(worst) < 4 ? worst : "indeterminate"})`, () => setView("alarms")));
+    out.push(chip("Alarms", String(alarms), `var(--sev-${sevRank(worst) < 4 ? worst : "indeterminate"})`, () => setView("alarms")));
   }
   const unsaved = unsavedNodes().length;
   if (unsaved) {
-    const c = chip(`${unsaved} not saved`, "var(--warn)", () => save(unsavedNodes()));
+    const c = chip("Not saved", String(unsaved), "var(--warn)", () => save(unsavedNodes()));
     c.title = "Running config that is not in startup, and is lost at a restart. Press to save.";
     out.push(c);
   }
-  if (topo.locked.length) out.push(chip(`${topo.locked.length} not logged in`, "var(--warn)", () => openLogin()));
+  if (topo.locked.length) out.push(chip("Not logged in", String(topo.locked.length), "var(--warn)", () => openLogin()));
   const bad = topo.nodes.filter((n) => n.error && !topo.locked.includes(n.id)).length;
   if (bad) {
     out.push(
-      chip(`${bad} unreachable`, "var(--bad)", () => {
+      chip("Unreachable", String(bad), "var(--bad)", () => {
         devSort = { key: "State", up: false };
         setView("devices");
       }),
@@ -2897,7 +2995,11 @@ function pickHit(n: api.Node) {
   s.value = "";
   s.blur();
   $("#hits").hidden = true;
-  if (!onMap(n)) setOthers(true);
+  // What is looked for is shown, whatever was taken off the map.
+  if (!onMap(n)) {
+    if (wanted && !wanted(n)) setOnly("");
+    if (!others) setOthers(true);
+  }
   goTo(n.id, true);
 }
 $("#search").addEventListener("input", () => {
@@ -3153,6 +3255,12 @@ $<HTMLFormElement>("#pass-form").addEventListener("submit", (e) => {
 $("#refresh").addEventListener("click", () => run(api.refresh));
 $("#arrange").addEventListener("click", arrange);
 $("#others").addEventListener("click", () => setOthers(!others));
+let sieving = 0;
+$<HTMLInputElement>("#others-filter").addEventListener("input", (e) => {
+  const text = (e.currentTarget as HTMLInputElement).value;
+  clearTimeout(sieving);
+  sieving = setTimeout(() => setOnly(text), 150);
+});
 $<HTMLButtonElement>("#backup").addEventListener("click", async (e) => {
   const btn = e.currentTarget as HTMLButtonElement;
   btn.disabled = true;

@@ -17,7 +17,6 @@
     <input id="search" type="search" placeholder="Find a device" autocomplete="off" spellcheck="false" title="Find a device by name, address or MAC ( / )">
     <div id="hits" hidden></div>
   </div>
-  <div id="chips"></div>
   <div class="actions">
     <span id="busy" hidden></span>
     <button id="theme" class="icon" title="Light or dark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 000-17z" fill="currentColor"/></svg></button>
@@ -46,6 +45,7 @@
   </nav>
   <div id="left">
     <div id="stage">
+      <div id="views">
       <div id="mapwrap" class="pane">
         <div id="map"></div>
         <div id="badges"></div>
@@ -53,6 +53,8 @@
         <div id="maptools">
           <button id="arrange" title="Lay the map out again, with as few crossing links as possible"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h7M4 12h16M4 18h10"/><circle cx="15" cy="6" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Arrange</span></button>
           <button id="others" hidden title="What is found on the network and is not managed: neighbors, wifi clients and hosts the switches have seen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/></svg><span></span></button>
+          <input id="others-filter" type="search" hidden placeholder="Only: MAC, name, SSID, vlan 77" autocomplete="off" spellcheck="false" title="Show only the unmanaged devices that match every word: a part of a MAC address, name or address, an SSID, the device it was found on, vlan 77, wifi, wired or lldp. A minus in front of a word leaves those out, as in -vlan 77.">
+          <span id="others-count" hidden></span>
         </div>
         <div id="zoom">
           <button id="zoom-in" class="icon" title="Closer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -78,6 +80,8 @@
         <div class="listhead"><h2>IP networks</h2><span id="networks-add"></span></div>
         <div id="networks-table"></div>
       </section>
+      <div id="chips"></div>
+      </div>
       <div id="panelwrap">
         <div id="grip" title="Drag to set the width of the panel"></div>
         <aside id="panel"></aside>

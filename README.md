@@ -381,10 +381,11 @@ keys `1` to `4`: the map, and lists of all devices, all alarms and all
 IP networks. The lists are the same network, to sort and to read. Under
 the views the rail has what can be done: Configure, Devices and Project.
 
-The top bar has a field to find a device by name, address or MAC (`/`),
-and counts of devices, alarms and devices that need something. A count
-leads to where that is. The button with the half moon switches between
-light and dark. Without it the page follows the system.
+The top bar has a field to find a device by name, address or MAC (`/`).
+The counts of devices, alarms and devices that need something are in the
+lower right corner of the view. A count leads to where that is. The
+button with the half moon switches between light and dark. Without it
+the page follows the system.
 
 Infix devices are drawn as Jack, the Infix penguin. Other managed
 devices are a plain tile. A device that is only seen through a neighbor,
@@ -400,8 +401,8 @@ you drag it. Arrange, in the corner of the map, lays the whole map out
 again. The buttons in the lower corner zoom, and show the whole network.
 
 Click a device for its ports, addresses, software and alarms. Click a
-link for what each end reports. That is shown in a panel that lies over
-the right side of the map, and is gone when nothing is picked. The panel
+link for what each end reports. That is shown in a panel to the right
+of the map, and is gone when nothing is picked. The panel
 grows to fit what it shows and then stays that wide. Drag its edge to
 set the width yourself. In a list, a click picks the device and a double
 click shows it on the map.
@@ -869,3 +870,7 @@ LLDP neighbors. With an older one, each device is added by address.
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+The UI is set in Geist and Geist Mono, which are built into the binary.
+They are under the SIL Open Font License 1.1, see
+[github.com/vercel/geist-font](https://github.com/vercel/geist-font).
