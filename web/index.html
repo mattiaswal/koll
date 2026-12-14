@@ -125,6 +125,17 @@
     </div>
   </form>
 </dialog>
+<dialog id="choose-box">
+  <form id="choose-form">
+    <h2>Open a project</h2>
+    <label>Project<select name="project" id="choose-list"></select></label>
+    <label id="choose-new">Name<input name="name" placeholder="A name for the new project" autocomplete="off" maxlength="64"></label>
+    <p id="choose-error" class="error"></p>
+    <div class="row">
+      <button class="primary" id="choose-open">Open</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="unlock-box">
   <form id="unlock-form">
     <h2>Open the project</h2>

@@ -32,7 +32,7 @@ func (s *Server) hostKey(d project.Device) ssh.HostKeyCallback {
 	return func(_ string, _ net.Addr, key ssh.PublicKey) error {
 		got := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
 		if d.SSHHostKey == "" {
-			return s.proj.SetSSHHostKey(d.ID, got)
+			return s.proj().SetSSHHostKey(d.ID, got)
 		}
 		if d.SSHHostKey != got {
 			return fmt.Errorf("the SSH host key of %s has changed since it was first seen (now %s). "+
@@ -47,7 +47,7 @@ func (s *Server) hostKey(d project.Device) ssh.HostKeyCallback {
 // binary messages are terminal data in both directions, and a text
 // message from the browser is {"cols":N,"rows":N} when its size changes.
 func (s *Server) console(w http.ResponseWriter, r *http.Request) {
-	d, ok := s.proj.Device(r.PathValue("id"))
+	d, ok := s.proj().Device(r.PathValue("id"))
 	if !ok {
 		fail(w, http.StatusNotFound, "no device "+r.PathValue("id"))
 		return

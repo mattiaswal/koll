@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -216,9 +217,11 @@ type model struct {
 	noteBad bool
 	busy    int
 	prompt  *prompt
-	asked   bool   // the login was asked for once by itself
-	opened  bool   // and so was the project password
-	found   string // what was last looked for with /
+	asked   bool // the login was asked for once by itself
+	opened  bool // and so was the project password
+	// choosing is set while the projects to pick from are read.
+	choosing bool
+	found    string // what was last looked for with /
 
 	w, h int
 	// results come here from what runs beside the screen.
@@ -301,7 +304,15 @@ func (m *model) settle() {
 			}
 		}
 	}
-	// The project password comes first. It opens the logins that are
+	// Which project comes before anything else, and is asked for
+	// until there is one.
+	if m.topo.Project.Choose {
+		if m.prompt == nil && !m.choosing {
+			m.choose()
+		}
+		return
+	}
+	// The project password comes next. It opens the logins that are
 	// saved, and what is left to ask for is the devices without one.
 	if m.topo.Project.Sealed && !m.opened && m.prompt == nil {
 		m.opened = true
@@ -314,6 +325,78 @@ func (m *model) settle() {
 		m.asked = true
 		m.login()
 	}
+}
+
+// choose asks which project to open, among the ones there are. Tab
+// fills in a name. A name that is not there makes a new project.
+func (m *model) choose() {
+	var list struct {
+		Projects []server.ProjectFile `json:"projects"`
+	}
+	m.choosing = true
+	m.do("Reading the projects…", func() error {
+		return m.c.call(m.ctx, "GET", "/api/projects", nil, &list)
+	}, func(err error) {
+		m.choosing = false
+		if err != nil {
+			m.note, m.noteBad = err.Error(), true
+			return
+		}
+		var names, shown []string
+		for _, p := range list.Projects {
+			what := fmt.Sprintf("%d %s", p.Devices, plural(p.Devices, "device"))
+			if p.Protected {
+				what += ", password"
+			}
+			names, shown = append(names, p.Name), append(shown, fmt.Sprintf("%s (%s)", p.Name, what))
+		}
+		m.note, m.noteBad = "Projects: "+strings.Join(shown, "  "), false
+		label := "Project to open, or a name for a new one"
+		if len(names) == 0 {
+			m.note, label = "There are no projects yet.", "A name for the first project"
+		}
+		open := func(name string, create bool) {
+			m.fetch("Opening "+name+"…", "POST", "/api/project/open", map[string]any{"name": name, "create": create})
+		}
+		m.ask(label, "", false, func(name string) {
+			name = strings.TrimSpace(name)
+			switch {
+			case name == "":
+				m.settle()
+			case slices.Contains(names, name):
+				open(name, false)
+			default:
+				m.yes("There is no project called "+name+". Make it?", func(ok bool) {
+					if ok {
+						open(name, true)
+					} else {
+						m.settle()
+					}
+				})
+			}
+		})
+		m.prompt.complete = func(typed string) (string, []string) {
+			var among []string
+			for _, n := range names {
+				if strings.HasPrefix(n, typed) {
+					among = append(among, n)
+				}
+			}
+			if len(among) == 0 {
+				return typed, nil
+			}
+			common := among[0]
+			for _, n := range among[1:] {
+				for !strings.HasPrefix(n, common) {
+					common = common[:len(common)-1]
+				}
+			}
+			if len(among) == 1 {
+				return common, nil
+			}
+			return common, among
+		}
+	})
 }
 
 func (m *model) ask(label, value string, secret bool, done func(string)) {

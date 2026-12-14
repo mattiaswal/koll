@@ -143,7 +143,8 @@ export interface Topology {
   locked: string[];
   // name is empty for a project that is not kept in a file. sealed is
   // one whose password has not been given since Koll was started.
-  project: { name: string; protected: boolean; sealed: boolean };
+  // choose is set when no project is open yet and one is to be picked.
+  project: { name: string; protected: boolean; sealed: boolean; choose?: boolean };
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -354,6 +355,18 @@ export const saveLayout = (pos: Record<string, Pos>) => call<void>("PUT", "/api/
 // login tries a user and password on every device that needs a login.
 // Those that refuse are still in locked in the answer.
 export const login = (username: string, password: string) => call<Topology>("POST", "/api/login", { username, password });
+
+export interface ProjectFile {
+  name: string;
+  protected: boolean;
+  devices: number;
+}
+
+// listProjects is the projects there are to open at the start.
+export const listProjects = () => call<{ projects: ProjectFile[] }>("GET", "/api/projects");
+
+// openProject opens one of them, or with create makes a new one.
+export const openProject = (name: string, create = false) => call<Topology>("POST", "/api/project/open", { name, create });
 
 // unlockProject gives the project password, which opens the logins in
 // the project file.

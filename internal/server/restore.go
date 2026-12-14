@@ -127,7 +127,7 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 	apply := r.FormValue("apply") != ""
 	nodes := r.Form["nodes"]
 
-	devs := s.proj.Devices()
+	devs := s.proj().Devices()
 	results := make([]RestoreResult, 0, len(devs))
 	type job struct {
 		d    project.Device

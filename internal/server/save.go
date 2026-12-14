@@ -31,7 +31,7 @@ func (s *Server) saveConfig(w http.ResponseWriter, r *http.Request) {
 	// with saves on the others already under way.
 	devs := make([]project.Device, len(req.Nodes))
 	for i, id := range req.Nodes {
-		d, ok := s.proj.Device(id)
+		d, ok := s.proj().Device(id)
 		if !ok {
 			fail(w, http.StatusBadRequest, "no device "+id)
 			return

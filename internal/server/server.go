@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mattiaswal/koll/internal/device"
@@ -31,8 +32,15 @@ type probe struct {
 }
 
 type Server struct {
-	proj *project.Project
-	mux  *http.ServeMux
+	// cur is the project that is open, see proj.
+	cur atomic.Pointer[project.Project]
+	// projects is the directory the user picks a project from at the
+	// start, see Choose. Empty when the project was given.
+	projects string
+	// chosen is set when a project has been picked there.
+	chosen  bool
+	opening sync.Mutex
+	mux     *http.ServeMux
 	// upgrading is set while an upgrade is being received, before it
 	// is there as s.upgrade.
 	upgrading bool
@@ -61,7 +69,10 @@ type Server struct {
 
 // New returns the API handler. ui is the built web frontend.
 func New(proj *project.Project, ui fs.FS) *Server {
-	s := &Server{proj: proj, mux: http.NewServeMux(), probes: map[string]probe{}, SSHAddr: sshAddr, LocalAddr: localAddr}
+	s := &Server{mux: http.NewServeMux(), probes: map[string]probe{}, SSHAddr: sshAddr, LocalAddr: localAddr}
+	s.cur.Store(proj)
+	s.mux.HandleFunc("GET /api/projects", s.listProjects)
+	s.mux.HandleFunc("POST /api/project/open", s.openProject)
 	s.mux.HandleFunc("GET /api/topology", s.getTopology)
 	s.mux.HandleFunc("POST /api/refresh", s.refresh)
 	s.mux.HandleFunc("POST /api/devices", s.addDevice)
@@ -131,7 +142,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // ProbeAll reads every device in the project, in parallel.
 func (s *Server) ProbeAll(ctx context.Context) {
 	var wg sync.WaitGroup
-	for _, d := range s.proj.Devices() {
+	for _, d := range s.proj().Devices() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -255,7 +266,7 @@ func (s *Server) Spread(ctx context.Context, from project.Device) {
 			if c == nil {
 				continue
 			}
-			c, err := s.proj.Add(*c)
+			c, err := s.proj().Add(*c)
 			if err != nil {
 				continue
 			}
@@ -296,13 +307,16 @@ type ProjectState struct {
 	Name      string `json:"name"`
 	Protected bool   `json:"protected"`
 	Sealed    bool   `json:"sealed"`
+	// Choose is set when no project is open yet, and the user is to
+	// pick one.
+	Choose bool `json:"choose,omitempty"`
 }
 
 func (s *Server) topology() Topology {
 	var devs []topology.Device
 	locked := []string{}
 	s.mu.Lock()
-	for _, d := range s.proj.Devices() {
+	for _, d := range s.proj().Devices() {
 		p := s.probes[d.ID]
 		if d.Username == "" || p.denied {
 			locked = append(locked, d.ID)
@@ -317,10 +331,13 @@ func (s *Server) topology() Topology {
 	}
 	s.feed.mu.Unlock()
 	slices.Sort(followed)
-	state := ProjectState{s.proj.Name(), s.proj.Protected(), s.proj.Sealed()}
+	s.opening.Lock()
+	choose := s.projects != "" && !s.chosen
+	s.opening.Unlock()
+	state := ProjectState{s.proj().Name(), s.proj().Protected(), s.proj().Sealed(), choose}
 	g := topology.Build(devs)
 	s.namePorts(g)
-	return Topology{g, s.proj.Layout(), followed, locked, state}
+	return Topology{g, s.proj().Layout(), followed, locked, state}
 }
 
 func (s *Server) getTopology(w http.ResponseWriter, r *http.Request) {
@@ -359,7 +376,7 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Like != "" {
-		src, ok := s.proj.Device(req.Like)
+		src, ok := s.proj().Device(req.Like)
 		if !ok {
 			fail(w, http.StatusBadRequest, "no device "+req.Like)
 			return
@@ -383,7 +400,7 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	d, err := s.proj.Add(d)
+	d, err := s.proj().Add(d)
 	if err != nil {
 		fail(w, http.StatusConflict, err.Error())
 		return
@@ -417,7 +434,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var opened []project.Device
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	for _, d := range s.proj.Devices() {
+	for _, d := range s.proj().Devices() {
 		if !slices.Contains(locked, d.ID) {
 			continue
 		}
@@ -429,7 +446,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			if p.denied {
 				return
 			}
-			s.proj.SetLogin(d.ID, d.Username, d.Password)
+			s.proj().SetLogin(d.ID, d.Username, d.Password)
 			s.mu.Lock()
 			s.probes[d.ID] = p
 			s.mu.Unlock()
@@ -462,7 +479,7 @@ func (s *Server) unlockProject(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	got, err := s.proj.Unlock(req.Password)
+	got, err := s.proj().Unlock(req.Password)
 	if errors.Is(err, project.ErrWrongPassword) {
 		fail(w, http.StatusForbidden, err.Error())
 		return
@@ -489,7 +506,7 @@ func (s *Server) setProjectPassword(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.proj.SetPassword(req.Password); err != nil {
+	if err := s.proj().SetPassword(req.Password); err != nil {
 		fail(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -499,7 +516,7 @@ func (s *Server) setProjectPassword(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) removeDevice(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if err := s.proj.Remove(id); err != nil {
+	if err := s.proj().Remove(id); err != nil {
 		fail(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -516,7 +533,7 @@ func (s *Server) putLayout(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.proj.SetLayout(pos); err != nil {
+	if err := s.proj().SetLayout(pos); err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -524,7 +541,7 @@ func (s *Server) putLayout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) dial(node string) (*restconf.Client, error) {
-	d, ok := s.proj.Device(node)
+	d, ok := s.proj().Device(node)
 	if !ok {
 		return nil, fmt.Errorf("no device %s", node)
 	}
@@ -579,7 +596,7 @@ func (s *Server) markDanger(p *vlan.Plan) {
 // turned on, on the bridge that has the address the tool reaches the
 // switch on. It is empty when the tool is not cut off.
 func (s *Server) cutsOff(node, label, bridge string, filterOn bool) string {
-	d, ok := s.proj.Device(node)
+	d, ok := s.proj().Device(node)
 	own, isIP := hostOf(d.Address)
 	if !filterOn || !ok || !isIP {
 		return ""

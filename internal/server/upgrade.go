@@ -324,7 +324,7 @@ func (s *Server) startUpgrade(w http.ResponseWriter, r *http.Request) {
 	u.Version = version
 
 	s.mu.Lock()
-	for _, d := range s.proj.Devices() {
+	for _, d := range s.proj().Devices() {
 		p := s.probes[d.ID]
 		if softwareType(p.info) != u.Type {
 			continue

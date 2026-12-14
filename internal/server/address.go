@@ -48,7 +48,7 @@ func hostOf(address string) (netip.Addr, bool) {
 // planAddress reads the device again and works out what the request
 // means and whether it can be done. Nothing is written.
 func (s *Server) planAddress(ctx context.Context, req addressRequest) (*AddressPlan, project.Device, error) {
-	d, ok := s.proj.Device(req.Node)
+	d, ok := s.proj().Device(req.Node)
 	if !ok {
 		return nil, d, fmt.Errorf("no device %s", req.Node)
 	}
@@ -136,7 +136,7 @@ func (s *Server) planAddress(ctx context.Context, req addressRequest) (*AddressP
 		pfx             netip.Prefix
 	}
 	var all []used
-	for _, od := range s.proj.Devices() {
+	for _, od := range s.proj().Devices() {
 		other := probes[od.ID]
 		if other.info == nil {
 			continue

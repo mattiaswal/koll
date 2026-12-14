@@ -583,3 +583,52 @@ func TestUpgradeCancelled(t *testing.T) {
 		}
 	}
 }
+
+// Started without a project, the tool asks which one to open before
+// anything else. Tab fills in the name, and the project password is
+// asked for after. A name that is not there makes a new project.
+func TestChooseAProject(t *testing.T) {
+	project.KDFTime, project.KDFMemory = 1, 64
+	dir := t.TempDir()
+	p, err := project.Create(filepath.Join(dir, "plant.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Add(project.Device{Address: "192.0.2.1", Username: "admin", Password: "s3cret"})
+	p.SetPassword("open sesame")
+	project.Create(filepath.Join(dir, "home.json"))
+	start := func() *model {
+		empty, _ := project.Open("")
+		s := server.New(empty, fstest.MapFS{})
+		s.Choose(dir)
+		web := httptest.NewServer(s)
+		t.Cleanup(web.Close)
+		m := newModel(context.Background(), web.URL)
+		m.w, m.h = 120, 40
+		m.fetch("Reading…", "GET", "/api/topology", nil)
+		wait(t, m)
+		return m
+	}
+	m := start()
+	want(t, m, "the projects", "Projects: home (0 devices)  plant (1 device, password)", "Project to open, or a name for a new one:")
+	// Put away, it is asked again. There is nothing to do without.
+	typed(m, "\r")
+	wait(t, m)
+	want(t, m, "asked again", "Project to open, or a name for a new one:")
+	typed(m, "pl")
+	m.press(key{name: "tab"})
+	want(t, m, "the name filled in", "a new one: plant")
+	typed(m, "\r")
+	wait(t, m)
+	want(t, m, "the project picked", "Koll  plant", "Project password, or Enter to log in by hand:")
+
+	m = start()
+	typed(m, "site 2\r")
+	want(t, m, "a name that is not there", "There is no project called site 2. Make it? y/n:")
+	typed(m, "y\r")
+	wait(t, m)
+	want(t, m, "the new project", "Koll  site 2")
+	if _, _, err := project.Peek(filepath.Join(dir, "site 2.json")); err != nil {
+		t.Fatalf("the new project has no file: %v", err)
+	}
+}

@@ -66,7 +66,7 @@ func (s *Server) unused(ctx context.Context) []PortList {
 	out := []PortList{}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, d := range s.proj.Devices() {
+	for _, d := range s.proj().Devices() {
 		p := s.probes[d.ID]
 		if p.info == nil {
 			continue
@@ -113,7 +113,7 @@ func (s *Server) disablePorts(w http.ResponseWriter, r *http.Request) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	for id, asked := range req.Ports {
-		d, ok := s.proj.Device(id)
+		d, ok := s.proj().Device(id)
 		if !ok || len(asked) == 0 {
 			continue
 		}
@@ -187,7 +187,7 @@ func (s *Server) shelvePorts(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	d, ok := s.proj.Device(req.Node)
+	d, ok := s.proj().Device(req.Node)
 	if !ok {
 		fail(w, http.StatusNotFound, "no device "+req.Node)
 		return

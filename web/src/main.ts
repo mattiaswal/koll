@@ -551,7 +551,7 @@ cy.on("position", "node", () => {
 function render(t: api.Topology) {
   topo = t;
   askLogin();
-  $("#empty").hidden = t.nodes.length > 0;
+  $("#empty").hidden = t.nodes.length > 0 || !!t.project.choose;
   $("#arrange").hidden = t.nodes.length === 0;
   // The map may have been sized before the stylesheet was applied.
   cy.resize();
@@ -2982,9 +2982,65 @@ let unlockLater = false;
 function lockedLabels() {
   return topo.nodes.filter((n) => topo.locked.includes(n.id)).map((n) => n.label);
 }
+// Before anything else, which project. It is asked once, when Koll is
+// started as a program on the desktop without being told. The last
+// line of the list is a new project, which is given a name.
+const newProject = "\u0000new";
+function chooseKind() {
+  const fresh = $<HTMLSelectElement>("#choose-list").value === newProject;
+  $("#choose-new").hidden = !fresh;
+  $("#choose-open").textContent = fresh ? "Create" : "Open";
+  if (fresh) $<HTMLInputElement>("#choose-new input").focus();
+}
+async function chooseProject() {
+  const box = $<HTMLDialogElement>("#choose-box");
+  if (box.open) return;
+  $("#choose-error").textContent = "";
+  const list = $<HTMLSelectElement>("#choose-list");
+  list.replaceChildren(new Option("New project…", newProject));
+  box.showModal();
+  chooseKind();
+  try {
+    const { projects } = await api.listProjects();
+    list.prepend(
+      ...projects.map((p) => {
+        const what = [`${p.devices} ${p.devices === 1 ? "device" : "devices"}`, p.protected ? "password" : ""].filter(Boolean).join(", ");
+        return new Option(`${p.name} (${what})`, p.name);
+      }),
+    );
+    list.selectedIndex = 0;
+    chooseKind();
+    if (projects.length > 0) list.focus();
+  } catch (e) {
+    $("#choose-error").textContent = e instanceof Error ? e.message : String(e);
+  }
+}
+async function openProject(name: string, create: boolean) {
+  let error: unknown;
+  await run(() => api.openProject(name, create).catch((err) => { error = err; throw err; }));
+  if (error) $("#choose-error").textContent = error instanceof Error ? error.message : String(error);
+}
+// There is nothing behind the question to go back to.
+$("#choose-box").addEventListener("cancel", (e) => e.preventDefault());
+$("#choose-list").addEventListener("change", chooseKind);
+$<HTMLFormElement>("#choose-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const picked = $<HTMLSelectElement>("#choose-list").value;
+  if (picked !== newProject) return void openProject(picked, false);
+  const name = $<HTMLInputElement>("#choose-new input").value.trim();
+  if (name === "") $("#choose-error").textContent = "Give the new project a name.";
+  else openProject(name, true);
+});
+
 function askLogin() {
   const box = $<HTMLDialogElement>("#login-box");
   const p = topo.project;
+  const choose = $<HTMLDialogElement>("#choose-box");
+  if (p.choose) {
+    chooseProject();
+    return;
+  }
+  if (choose.open) choose.close();
   $("#project").textContent = p.name + (p.sealed ? " (locked)" : "");
   $<HTMLButtonElement>("#projpass").disabled = p.name === "";
   const unlock = $<HTMLDialogElement>("#unlock-box");

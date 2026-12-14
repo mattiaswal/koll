@@ -22,7 +22,7 @@ var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 // stop the others. It is listed in backup.txt in the zip and counted in
 // the X-Backup-Failed header.
 func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
-	devs := s.proj.Devices()
+	devs := s.proj().Devices()
 	if len(devs) == 0 {
 		fail(w, http.StatusConflict, "there are no devices to back up")
 		return

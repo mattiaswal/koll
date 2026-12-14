@@ -91,7 +91,7 @@ func (s *Server) planNetwork(ctx context.Context, req networkRequest) (*networkP
 
 	out := &networkPlan{Prefix: network.String(), OK: true}
 	for _, id := range req.Nodes {
-		d, ok := s.proj.Device(id)
+		d, ok := s.proj().Device(id)
 		if !ok {
 			return nil, fmt.Errorf("no device %s", id)
 		}
@@ -173,7 +173,7 @@ func (s *Server) applyNetwork(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if dp.Pending() {
-			d, _ := s.proj.Device(dp.Node)
+			d, _ := s.proj().Device(dp.Node)
 			ctx, cancel := context.WithTimeout(writing(r), 40*time.Second)
 			c := s.client(d)
 			err := dp.Write(ctx, c)

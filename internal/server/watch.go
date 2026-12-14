@@ -142,7 +142,7 @@ func (s *Server) Watch(ctx context.Context) {
 	defer t.Stop()
 	for {
 		now := map[string]project.Device{}
-		for _, d := range s.proj.Devices() {
+		for _, d := range s.proj().Devices() {
 			// Without a login there is nothing to open a stream with.
 			if d.Username != "" {
 				now[d.ID] = d

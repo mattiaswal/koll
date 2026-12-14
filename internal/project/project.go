@@ -81,6 +81,41 @@ func Open(path string) (*Project, error) {
 	return p, nil
 }
 
+// Create makes a new, empty project at path and writes its file. It
+// fails with os.ErrExist when there is a file there.
+func Create(path string) (*Project, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	f.Close()
+	p := &Project{path: path}
+	p.data.NextID = 1
+	return p, p.save()
+}
+
+// Peek reads what a list of projects says about the one at path,
+// without opening it: whether it has a password, and how many devices
+// are in it. A file that is not a project gives an error.
+func Peek(path string) (protected bool, devices int, err error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false, 0, err
+	}
+	var data struct {
+		NextID  *int              `json:"nextId"`
+		Devices []json.RawMessage `json:"devices"`
+		Logins  json.RawMessage   `json:"logins"`
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return false, 0, err
+	}
+	if data.NextID == nil {
+		return false, 0, fmt.Errorf("%s is not a project", path)
+	}
+	return data.Logins != nil, len(data.Devices), nil
+}
+
 func (p *Project) save() error {
 	if p.path == "" {
 		return nil

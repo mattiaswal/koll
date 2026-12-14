@@ -92,8 +92,9 @@ func main() {
 		}
 	}
 	// Nobody is in the directory a program is started from on the
-	// desktop. The terminal UI has the same project as the window, so
-	// that the one shows the network of the other.
+	// desktop, so the projects are kept in one place, and the user is
+	// asked which of them to open.
+	choose := ""
 	if (*app || *text) && !given["project"] && *file != "" {
 		dir, err := os.UserConfigDir()
 		if err != nil {
@@ -103,7 +104,7 @@ func main() {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			log.Fatal(err)
 		}
-		*file = filepath.Join(dir, "network.json")
+		*file, choose = "", dir
 	}
 	proj, err := project.Open(*file)
 	if err != nil {
@@ -169,6 +170,9 @@ func main() {
 	close(ready)
 
 	s := server.New(proj, web.FS())
+	if choose != "" {
+		s.Choose(choose)
+	}
 	s.GuardHost(strings.FieldsFunc(*hosts, func(r rune) bool { return r == ',' || r == ' ' })...)
 	if sshAddr != nil {
 		s.SSHAddr = sshAddr
