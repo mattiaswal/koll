@@ -24,6 +24,10 @@ type Device struct {
 	// SSHHostKey is the device's SSH host key as first seen by the
 	// console, in authorized_keys format.
 	SSHHostKey string `json:"sshHostKey,omitempty"`
+	// TLSCert is the SHA-256 fingerprint of the certificate the device
+	// showed the first time it was read. It has to show the same one
+	// after that.
+	TLSCert string `json:"tlsCert,omitempty"`
 }
 
 type Pos struct {
@@ -182,6 +186,22 @@ func (p *Project) SetLogin(id, username, password string) error {
 		return nil
 	}
 	return p.save()
+}
+
+// SetTLSCert records the certificate of a device, if none is recorded.
+func (p *Project) SetTLSCert(id, fingerprint string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range p.data.Devices {
+		if p.data.Devices[i].ID == id {
+			if p.data.Devices[i].TLSCert != "" {
+				return nil
+			}
+			p.data.Devices[i].TLSCert = fingerprint
+			return p.save()
+		}
+	}
+	return fmt.Errorf("no device %s", id)
 }
 
 // SetSSHHostKey records the SSH host key of a device.

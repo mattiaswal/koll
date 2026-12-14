@@ -91,9 +91,9 @@ deb: web/dist
 		' RESTCONF and LLDP, and makes changes that span several of them, such as' \
 		' a VLAN from one port to another, in one step.' \
 		' .' \
-		' It is a web server with its UI inside. Started as "koll -app" or from' \
-		' the menu of the desktop it shows the UI in a window of its own, which' \
-		' needs a browser of the Chromium kind.' \
+		' It is a web server with its UI inside. It shows the UI in a window of its own,' \
+		' which needs a browser of the Chromium kind. With -noui it serves the UI' \
+		' only, and with -tui it shows it in the terminal.' \
 		> $(DEB_ROOT)/DEBIAN/control
 	dpkg-deb --root-owner-group --build $(DEB_ROOT) $(DEB)
 

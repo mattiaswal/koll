@@ -632,3 +632,52 @@ func TestChooseAProject(t *testing.T) {
 		t.Fatalf("the new project has no file: %v", err)
 	}
 }
+
+// A name from the network cannot make the terminal do anything.
+func TestNamesAreMadePlain(t *testing.T) {
+	got := fit("tv\x1b]0;owned\x07\x1b[2J\r\n", 40)
+	if strings.ContainsAny(got, "\x1b\x07\r\n") || !strings.HasPrefix(got, "tv ]0;owned") {
+		t.Fatalf("%q", got)
+	}
+}
+
+// The terminal carries the key the server wants, and asks before the
+// login is sent to a neighbor.
+func TestKeyAndNeighbors(t *testing.T) {
+	n := sim.Demo()
+	n.Start()
+	t.Cleanup(n.Close)
+	proj, _ := project.Open("")
+	proj.Add(project.Device{Address: n.Devices[0].Address(), Username: sim.User, Password: sim.Pass})
+	s := server.New(proj, fstest.MapFS{})
+	s.RequireKey("0123456789abcdef0123456789abcdef")
+	s.ProbeAll(t.Context())
+	web := httptest.NewServer(s)
+	t.Cleanup(web.Close)
+
+	m := newModel(context.Background(), web.URL)
+	m.w, m.h = 200, 40
+	m.fetch("Reading…", "GET", "/api/topology", nil)
+	wait(t, m)
+	want(t, m, "a refusal without the key", "needs the key")
+
+	m = newModel(context.Background(), web.URL+"/#key=0123456789abcdef0123456789abcdef")
+	m.w, m.h = 200, 40
+	m.fetch("Reading…", "GET", "/api/topology", nil)
+	wait(t, m)
+	if len(m.topo.managed()) != 1 || len(m.topo.Neighbors) == 0 {
+		t.Fatalf("%d managed, %d neighbors", len(m.topo.managed()), len(m.topo.Neighbors))
+	}
+	typed(m, "n")
+	want(t, m, "the question", "Send the login to")
+	typed(m, "no\r")
+	wait(t, m)
+	if len(m.topo.managed()) != 1 {
+		t.Fatal("added after a no")
+	}
+	typed(m, "ny\r")
+	wait(t, m)
+	if len(m.topo.managed()) < 2 {
+		t.Fatalf("%d managed after a yes", len(m.topo.managed()))
+	}
+}

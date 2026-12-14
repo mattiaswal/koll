@@ -94,7 +94,7 @@ function listen() {
     return;
   }
   if (live) return;
-  live = new EventSource("/api/events");
+  live = new EventSource(api.withKey("/api/events"));
   live.onmessage = (m) => {
     const seq = JSON.parse(m.data).seq as number;
     // The first number is of the state the page has just read. After
@@ -2511,7 +2511,7 @@ function openConsole(node: api.Node) {
   fit.fit();
 
   const scheme = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${scheme}://${location.host}/api/console/${encodeURIComponent(node.id)}?cols=${term.cols}&rows=${term.rows}`);
+  const ws = new WebSocket(api.withKey(`${scheme}://${location.host}/api/console/${encodeURIComponent(node.id)}?cols=${term.cols}&rows=${term.rows}`));
   ws.binaryType = "arraybuffer";
   const enc = new TextEncoder();
   ws.onmessage = (e) => term.write(typeof e.data === "string" ? e.data : new Uint8Array(e.data));
@@ -2853,6 +2853,7 @@ function showStatus(note?: string) {
     out.push(c);
   }
   if (topo.locked.length) out.push(chip("Not logged in", String(topo.locked.length), "var(--warn)", () => openLogin()));
+  if (topo.neighbors?.length) out.push(chip("Neighbors", String(topo.neighbors.length), "", () => offerNeighbors(true)));
   const bad = topo.nodes.filter((n) => n.error && !topo.locked.includes(n.id)).length;
   if (bad) {
     out.push(
@@ -3071,6 +3072,65 @@ $<HTMLFormElement>("#add").addEventListener("submit", async (e) => {
   (form.elements.namedItem("address") as HTMLInputElement).value = "";
   (form.elements.namedItem("password") as HTMLInputElement).value = "";
   $<HTMLDialogElement>("#add-box").close();
+  offerNeighbors();
+});
+
+// A neighbor that is not managed says itself what it is called and
+// where it is reached. The login is sent there when it is tried, so
+// that is asked about first: once for each neighbor, and again from
+// the count of them in the corner.
+const offered = new Set<string>();
+function offerNeighbors(again = false) {
+  const box = $<HTMLDialogElement>("#neighbors-box");
+  const list = (topo.neighbors ?? []).filter((n) => again || !offered.has(n.id));
+  if (list.length === 0 || box.open) return;
+  const rows = list.map((n) => {
+    offered.add(n.id);
+    const l = el("label", "", "tick");
+    const t = el("input");
+    t.type = "checkbox";
+    t.name = "node";
+    t.value = n.id;
+    t.checked = true;
+    l.append(t, n.label, el("small", `${n.address}, on ${n.via}`));
+    return l;
+  });
+  $("#neighbors-list").replaceChildren(...rows);
+  $<HTMLFormElement>("#neighbors-form").reset();
+  rows.forEach((l) => (l.querySelector("input")!.checked = true));
+  box.showModal();
+}
+$("#neighbors-later").addEventListener("click", () => $<HTMLDialogElement>("#neighbors-box").close());
+$<HTMLFormElement>("#neighbors-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target as HTMLFormElement);
+  const nodes = f.getAll("node").map(String);
+  $<HTMLDialogElement>("#neighbors-box").close();
+  if (nodes.length === 0) return;
+  let added = -1;
+  await run(async () => {
+    const r = await api.tryNeighbors(nodes, f.get("deep") !== null);
+    added = r.added;
+    return r.topology;
+  });
+  if (added < 0) return;
+  toast(added === nodes.length ? `Added ${added === 1 ? "it" : `all ${added}`}.` : `${added} of ${nodes.length} took the login. The others can be added with a login of their own.`, added < nodes.length);
+  // Those behind the ones that were added.
+  offerNeighbors();
+});
+
+// Without the key the server answers nothing. The key is in the
+// address Koll gives when it starts.
+api.whenLocked(() => {
+  const box = $<HTMLDialogElement>("#key-box");
+  if (!box.open) box.showModal();
+});
+$("#key-box").addEventListener("cancel", (e) => e.preventDefault());
+$<HTMLFormElement>("#key-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = String(new FormData(e.target as HTMLFormElement).get("key")).trim();
+  api.setKey(/key=([0-9a-f]+)/.exec(text)?.[1] ?? text);
+  location.reload();
 });
 
 // Logins are not kept anywhere but in the running server, so a server
@@ -3196,6 +3256,7 @@ $<HTMLFormElement>("#login-form").addEventListener("submit", async (e) => {
   if (error) failed.textContent = error instanceof Error ? error.message : String(error);
   else if (topo.locked.length === before) failed.textContent = before === 1 ? "The device did not take that login." : "No device took that login.";
   else if (topo.locked.length) failed.textContent = `Not taken by ${lockedLabels().join(", ")}. Try another login for ${topo.locked.length === 1 ? "it" : "them"}.`;
+  if (!error && topo.locked.length < before) offerNeighbors();
 });
 
 $("#unlock-later").addEventListener("click", () => $<HTMLDialogElement>("#unlock-box").close());

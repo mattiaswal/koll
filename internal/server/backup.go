@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"sync"
 	"time"
-
-	"github.com/mattiaswal/koll/internal/restconf"
 )
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
@@ -47,7 +45,7 @@ func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
 			defer wg.Done()
 			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 			defer cancel()
-			c := restconf.New(d.Address, d.Username, d.Password, d.VerifyTLS)
+			c := s.client(d)
 			raw, err := c.Datastore(ctx, "startup")
 			if err != nil {
 				results[i].err = err

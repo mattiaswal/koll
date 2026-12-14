@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -27,9 +28,14 @@ type vault struct {
 	Data    []byte `json:"data"`
 }
 
+// login is one device in the vault. The address is there so that a
+// login is only given to the address it was saved for. The addresses
+// in the file are not encrypted, and one who changed an address there
+// would else be sent the login.
 type login struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	Address  string `json:"address,omitempty"`
 }
 
 // ErrWrongPassword is for a project password that does not open the
@@ -61,7 +67,7 @@ func (p *Project) seal() error {
 	logins := map[string]login{}
 	for _, d := range p.data.Devices {
 		if d.Username != "" {
-			logins[d.ID] = login{d.Username, d.Password}
+			logins[d.ID] = login{d.Username, d.Password, d.Address}
 		}
 	}
 	plain, err := json.Marshal(logins)
@@ -121,6 +127,14 @@ func (p *Project) Unlock(password string) ([]Device, error) {
 	if v.KDF != "argon2id" {
 		return nil, errors.New("the logins in the project file are from a newer version")
 	}
+	// What making the key costs is read from the file. Outside of
+	// these bounds it is not what Koll wrote, and would take all the
+	// memory there is or stop the program.
+	if v.Time < 1 || v.Time > 16 || v.Threads < 1 || v.Threads > 16 ||
+		v.Memory < 8*uint32(v.Threads) || v.Memory > 1024*1024 ||
+		len(v.Salt) < 8 || len(v.Salt) > 64 || len(v.Nonce) != 12 {
+		return nil, errors.New("the logins in the project file are damaged")
+	}
 	key := v.derive(password)
 	a, err := gcm(key)
 	if err != nil {
@@ -133,6 +147,14 @@ func (p *Project) Unlock(password string) ([]Device, error) {
 	var logins map[string]login
 	if err := json.Unmarshal(plain, &logins); err != nil {
 		return nil, err
+	}
+	// A vault from before the address was saved has none, and is
+	// taken as it is. It is written with addresses below.
+	for _, d := range p.data.Devices {
+		if l, ok := logins[d.ID]; ok && l.Address != "" && l.Address != d.Address {
+			return nil, fmt.Errorf("the address of a device in the project file was changed after its login was saved, from %s to %s. "+
+				"Put the address back in the file, or set a new project password, which drops the saved logins", l.Address, d.Address)
+		}
 	}
 	p.key = key
 	var got []Device

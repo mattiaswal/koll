@@ -35,7 +35,25 @@ import (
 // client is the server, as the page sees it.
 type client struct {
 	base string
-	hc   *http.Client
+	// key is what the server wants with every request, see
+	// server.RequireKey. shown is the address for a browser, with it.
+	key   string
+	shown string
+	hc    *http.Client
+}
+
+// withKey puts the key on every request.
+type withKey struct {
+	key  string
+	next http.RoundTripper
+}
+
+func (t withKey) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t.key != "" {
+		r = r.Clone(r.Context())
+		r.Header.Set(server.KeyHeader, t.key)
+	}
+	return t.next.RoundTrip(r)
 }
 
 func (c *client) call(ctx context.Context, method, path string, body, out any) error {
@@ -83,7 +101,7 @@ func (c *client) call(ctx context.Context, method, path string, body, out any) e
 func (c *client) events(ctx context.Context, news func()) {
 	for ctx.Err() == nil {
 		req, _ := http.NewRequestWithContext(ctx, "GET", c.base+"/api/events", nil)
-		resp, err := (&http.Client{}).Do(req) // no timeout, it is meant to stay open
+		resp, err := (&http.Client{Transport: c.hc.Transport}).Do(req) // no timeout, it is meant to stay open
 		if err == nil {
 			sc := bufio.NewScanner(resp.Body)
 			for sc.Scan() {
@@ -193,10 +211,13 @@ type model struct {
 	ctx context.Context
 
 	topo topo
-	tab  int
-	cur  [tabs]int // the row the cursor is on, per list
-	open string    // the device that is open, empty for the lists
-	dcur int       // the row the cursor is on in the open device
+	// offered is the neighbors the user has been asked about, see
+	// offer.
+	offered map[string]bool
+	tab     int
+	cur     [tabs]int // the row the cursor is on, per list
+	open    string    // the device that is open, empty for the lists
+	dcur    int       // the row the cursor is on in the open device
 	// dport and daddr are the port and the address of that row, to
 	// find it again when rows come and go above it.
 	dport, daddr string
@@ -229,8 +250,12 @@ type model struct {
 }
 
 func newModel(ctx context.Context, url string) *model {
+	base, key, _ := strings.Cut(url, "/#key=")
 	m := &model{
-		c:       &client{base: url, hc: &http.Client{Timeout: 3 * time.Minute}},
+		c: &client{base: base, key: key, shown: url, hc: &http.Client{
+			Timeout:   3 * time.Minute,
+			Transport: withKey{key, http.DefaultTransport},
+		}},
 		ctx:     ctx,
 		results: make(chan func(), 16),
 	}
@@ -505,6 +530,7 @@ func (m *model) login() {
 				default:
 					m.note, m.noteBad = fmt.Sprintf("%d %s did not take that login. Press l to try another for them.", left, plural(left, "device")), true
 				}
+				m.offer(false)
 			})
 		})
 	})
@@ -517,8 +543,18 @@ func (m *model) add() {
 		}
 		m.ask("User on "+addr, "admin", false, func(user string) {
 			m.ask("Password for "+user, "", true, func(pass string) {
-				m.fetch("Adding "+addr+" and following its neighbors…", "POST", "/api/devices",
-					map[string]string{"address": addr, "username": user, "password": pass})
+				var t topo
+				m.do("Adding "+addr+"…", func() error {
+					return m.c.call(m.ctx, "POST", "/api/devices", map[string]string{"address": addr, "username": user, "password": pass}, &t)
+				}, func(err error) {
+					if err != nil {
+						m.note, m.noteBad = err.Error(), true
+						return
+					}
+					m.topo, m.note = t, ""
+					m.settle()
+					m.offer(false)
+				})
 			})
 		})
 	})
@@ -636,6 +672,9 @@ func (m *model) press(k key) bool {
 		return true
 	case 'a':
 		m.add()
+		return true
+	case 'n':
+		m.offer(true)
 		return true
 	case 's':
 		m.save()
@@ -759,9 +798,9 @@ func (m *model) view() screen {
 		}
 	}
 	// Where the page is, for what is done there.
-	if m.c != nil && utf8.RuneCountInString(top.String())+len(m.c.base)+2 <= m.w {
-		top.WriteString(strings.Repeat(" ", m.w-utf8.RuneCountInString(top.String())-len(m.c.base)))
-		top.WriteString(m.c.base)
+	if m.c != nil && utf8.RuneCountInString(top.String())+len(m.c.shown)+2 <= m.w {
+		top.WriteString(strings.Repeat(" ", m.w-utf8.RuneCountInString(top.String())-len(m.c.shown)))
+		top.WriteString(m.c.shown)
 	}
 	put(head, top.String())
 	sum, c := summary(&m.topo)
@@ -831,7 +870,7 @@ func (m *model) view() screen {
 	case m.open != "":
 		put(dim, "Esc back  c console  s save  d remove  port: x shelve  i address  - remove address")
 	default:
-		put(dim, "Enter open  r read  a add  / find  l log in  P project  s save  p ports  u upgrade  b backup  R restore  q quit")
+		put(dim, "Enter open  r read  a add  n neighbors  / find  l log in  P project  s save  p ports  u upgrade  b backup  R restore  q quit")
 	}
 	return s
 }

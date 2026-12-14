@@ -31,6 +31,54 @@ func (m *model) yes(question string, then func(bool)) {
 	})
 }
 
+// offer asks whether to try the login on the neighbors that are not
+// managed. A neighbor says itself what it is called and where it is
+// reached, and the login is sent there, so it is not done without a
+// yes. Each neighbor is asked about once, and again when again is set,
+// which is what the key does.
+func (m *model) offer(again bool) {
+	if m.offered == nil || again {
+		m.offered = map[string]bool{}
+	}
+	var ids, names []string
+	for _, n := range m.topo.Neighbors {
+		if !m.offered[n.ID] {
+			m.offered[n.ID] = true
+			ids = append(ids, n.ID)
+			names = append(names, fmt.Sprintf("%s at %s on %s", n.Label, n.Address, n.Via))
+		}
+	}
+	if len(ids) == 0 {
+		if again {
+			m.note, m.noteBad = "There is no neighbor to try a login on.", false
+		}
+		return
+	}
+	m.yes(fmt.Sprintf("Send the login to %d %s that %s not managed: %s?", len(ids), plural(len(ids), "neighbor"),
+		map[bool]string{true: "is", false: "are"}[len(ids) == 1], strings.Join(names, ", ")), func(ok bool) {
+		if !ok {
+			return
+		}
+		var out struct {
+			Added    int  `json:"added"`
+			Topology topo `json:"topology"`
+		}
+		m.do("Trying the login on the neighbors…", func() error {
+			return m.c.call(m.ctx, "POST", "/api/neighbors", map[string]any{"nodes": ids}, &out)
+		}, func(err error) {
+			if err != nil {
+				m.note, m.noteBad = err.Error(), true
+				return
+			}
+			m.topo = out.Topology
+			m.settle()
+			m.note, m.noteBad = fmt.Sprintf("%d of %d took the login and %s added.", out.Added, len(ids), map[bool]string{true: "was", false: "were"}[out.Added == 1]), out.Added < len(ids)
+			// Those behind the ones that were added.
+			m.offer(false)
+		})
+	})
+}
+
 // find asks for some text and goes to the first device that has it in
 // its name, address, model or MAC. Without text it goes to the next
 // one that has what was last looked for.
@@ -576,7 +624,7 @@ func (m *model) startUpgrade(typ, path, canary string, parallel int) {
 			return err
 		}
 		req.Header.Set("Content-Type", form.FormDataContentType())
-		resp, err := (&http.Client{}).Do(req)
+		resp, err := (&http.Client{Transport: m.c.hc.Transport}).Do(req)
 		if err != nil {
 			return err
 		}
@@ -658,7 +706,8 @@ func (m *model) runConsole(id string, fd int, typed <-chan []byte) {
 	w, h, _ := term.GetSize(int(os.Stdout.Fd()))
 	ctx, stop := context.WithCancel(m.ctx)
 	defer stop()
-	ws, _, err := websocket.Dial(ctx, fmt.Sprintf("ws%s/api/console/%s?cols=%d&rows=%d", strings.TrimPrefix(m.c.base, "http"), url.PathEscape(id), w, h), nil)
+	ws, _, err := websocket.Dial(ctx, fmt.Sprintf("ws%s/api/console/%s?cols=%d&rows=%d", strings.TrimPrefix(m.c.base, "http"), url.PathEscape(id), w, h),
+		&websocket.DialOptions{HTTPHeader: http.Header{server.KeyHeader: {m.c.key}}})
 	if err != nil {
 		done("Could not open a console: %v.", err)
 		return

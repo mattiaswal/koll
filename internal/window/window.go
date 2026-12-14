@@ -36,7 +36,7 @@ func Find(want string) (string, error) {
 	if p := installed(); p != "" {
 		return p, nil
 	}
-	return "", errors.New("no browser of the Chromium kind is installed, the window needs one of Chromium, Chrome, Brave, Edge or Vivaldi. Name another with -browser, or run without -app and open the address in any browser")
+	return "", errors.New("no browser of the Chromium kind is installed, the window needs one of Chromium, Chrome, Brave, Edge or Vivaldi. Name another with -browser, or run with -noui and open the address in any browser, or with -tui for the UI in the terminal")
 }
 
 // Open shows url in a window and returns the process that has it. The

@@ -5,7 +5,9 @@ package restconf
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -14,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -49,6 +52,56 @@ type Client struct {
 	// nmda records whether the device has the RFC 8527 /ds resource:
 	// 0 unknown, 1 yes, -1 no.
 	nmda int
+
+	// pin is the certificate the device has to show, see Pin.
+	pinMu sync.Mutex
+	pin   string
+	seen  func(string)
+}
+
+// ErrCertChanged is for a device that shows another certificate than
+// the one it is known by.
+var ErrCertChanged = errors.New("the certificate of the device has changed since it was first seen. " +
+	"If the device was reinstalled or reset, remove it from the project and add it again. If not, someone may be listening in")
+
+// Pin makes the client take only the certificate with this
+// fingerprint. With an empty one the first certificate the device
+// shows is taken and kept, and seen is told about it, as with the host
+// key of SSH. It does nothing for a client that verifies certificates,
+// and nothing for plain HTTP.
+func (c *Client) Pin(fingerprint string, seen func(fingerprint string)) {
+	c.pinMu.Lock()
+	c.pin, c.seen = fingerprint, seen
+	c.pinMu.Unlock()
+}
+
+// Cert is the fingerprint of the certificate the device is held to:
+// the one given to Pin, or the first one it showed.
+func (c *Client) Cert() string {
+	c.pinMu.Lock()
+	defer c.pinMu.Unlock()
+	return c.pin
+}
+
+func (c *Client) checkCert(cs tls.ConnectionState) error {
+	if len(cs.PeerCertificates) == 0 {
+		return errors.New("the device showed no certificate")
+	}
+	sum := sha256.Sum256(cs.PeerCertificates[0].Raw)
+	got := hex.EncodeToString(sum[:])
+	c.pinMu.Lock()
+	defer c.pinMu.Unlock()
+	if c.pin == "" {
+		c.pin = got
+		if c.seen != nil {
+			c.seen(got)
+		}
+		return nil
+	}
+	if c.pin != got {
+		return ErrCertChanged
+	}
+	return nil
 }
 
 // New returns a client for the device at addr, which is host[:port] or a
@@ -58,20 +111,28 @@ func New(addr, user, pass string, verifyTLS bool) *Client {
 	if !strings.Contains(addr, "://") {
 		addr = "https://" + addr
 	}
-	return &Client{
+	c := &Client{
 		base: strings.TrimRight(addr, "/"),
 		root: "/restconf",
 		user: user,
 		pass: pass,
-		hc: &http.Client{
-			Timeout: 15 * time.Second,
-			Transport: &http.Transport{
-				TLSClientConfig:     &tls.Config{InsecureSkipVerify: !verifyTLS},
-				MaxIdleConnsPerHost: 2,
-				IdleConnTimeout:     30 * time.Second,
-			},
+	}
+	conf := &tls.Config{}
+	if !verifyTLS {
+		// Nobody has signed the certificate, so it is not verified.
+		// It is held to being the same one every time instead.
+		conf.InsecureSkipVerify = true
+		conf.VerifyConnection = c.checkCert
+	}
+	c.hc = &http.Client{
+		Timeout: 15 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig:     conf,
+			MaxIdleConnsPerHost: 2,
+			IdleConnTimeout:     30 * time.Second,
 		},
 	}
+	return c
 }
 
 // Discover reads the API root from /.well-known/host-meta (RFC 8040 3.1).

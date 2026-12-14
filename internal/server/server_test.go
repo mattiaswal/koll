@@ -42,8 +42,37 @@ func call(t *testing.T, h http.Handler, method, path string, body any, want int)
 	return g
 }
 
-// Adding one seed device brings in the whole demo network, because its
-// credentials are tried on every neighbor found.
+// follow says yes to trying the login on every neighbor, and on what is
+// found behind them, and reads the map as it is after into out.
+func follow(t *testing.T, h http.Handler, out any) {
+	t.Helper()
+	var top struct {
+		Neighbors []struct{ ID string }
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/topology", nil))
+	json.Unmarshal(rec.Body.Bytes(), &top)
+	var ids []string
+	for _, n := range top.Neighbors {
+		ids = append(ids, n.ID)
+	}
+	raw, _ := json.Marshal(map[string]any{"nodes": ids, "deep": true})
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/neighbors", bytes.NewReader(raw)))
+	if rec.Code != 200 {
+		t.Fatalf("POST /api/neighbors: %d: %s", rec.Code, rec.Body)
+	}
+	var got struct {
+		Topology json.RawMessage
+	}
+	json.Unmarshal(rec.Body.Bytes(), &got)
+	if err := json.Unmarshal(got.Topology, out); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// One seed device and a yes bring in the whole demo network, because
+// its credentials are then tried on every neighbor found.
 func TestDiscoverByNeighbors(t *testing.T) {
 	n := sim.Demo()
 	n.Start()
@@ -59,6 +88,13 @@ func TestDiscoverByNeighbors(t *testing.T) {
 	g := call(t, s, "POST", "/api/devices", map[string]string{
 		"address": n.Devices[0].Address(), "username": sim.User, "password": sim.Pass,
 	}, 200)
+	// The login is not sent to a neighbor that nobody said yes to.
+	for _, node := range g.Nodes {
+		if node.Managed != (node.Address == n.Devices[0].Address()) {
+			t.Fatalf("after adding one device: %+v", node)
+		}
+	}
+	follow(t, s, &g)
 	if len(g.Nodes) != 6 || len(g.Links) != 6 {
 		t.Fatalf("got %d nodes and %d links, want 6 and 6", len(g.Nodes), len(g.Links))
 	}
@@ -127,6 +163,7 @@ func TestSpreadStopsAtOtherCredentials(t *testing.T) {
 	g := call(t, s, "POST", "/api/devices", map[string]string{
 		"address": n.Devices[0].Address(), "username": sim.User, "password": sim.Pass,
 	}, 200)
+	follow(t, s, &g)
 	managed := 0
 	for _, node := range g.Nodes {
 		if node.Managed {
@@ -153,6 +190,7 @@ func TestSpreadTriesEveryAddress(t *testing.T) {
 	g := call(t, s, "POST", "/api/devices", map[string]string{
 		"address": n.Devices[0].Address(), "username": sim.User, "password": sim.Pass,
 	}, 200)
+	follow(t, s, &g)
 	for _, node := range g.Nodes {
 		if !node.Managed || node.Error != "" {
 			t.Fatalf("not found on its other address: %+v", node)
@@ -281,5 +319,71 @@ func TestLoginsAreTakenOutOfAnOldFile(t *testing.T) {
 	}
 	if d := proj.Devices(); len(d) != 1 || d[0].Address != "192.0.2.1" || d[0].Password != "" {
 		t.Fatalf("devices: %+v", d)
+	}
+}
+
+// With a key the API answers only what carries it. The page itself is
+// served to anyone.
+func TestKey(t *testing.T) {
+	proj, _ := project.Open("")
+	s := server.New(proj, fstest.MapFS{"index.html": {Data: []byte("page")}})
+	s.RequireKey("0123456789abcdef0123456789abcdef")
+	get := func(path, header string) int {
+		req := httptest.NewRequest("GET", path, nil)
+		if header != "" {
+			req.Header.Set(server.KeyHeader, header)
+		}
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, c := range []struct {
+		path, header string
+		want         int
+	}{
+		{"/", "", 200},
+		{"/api/topology", "", 401},
+		{"/api/topology", "0123456789abcdef0123456789abcdee", 401},
+		{"/api/topology?key=wrong", "", 401},
+		{"/api/topology", "0123456789abcdef0123456789abcdef", 200},
+		{"/api/topology?key=0123456789abcdef0123456789abcdef", "", 200},
+	} {
+		if got := get(c.path, c.header); got != c.want {
+			t.Errorf("%s with %q: %d, want %d", c.path, c.header, got, c.want)
+		}
+	}
+}
+
+// A device is held to the certificate it showed the first time. One
+// that shows another is not sent the login.
+func TestCertificateIsPinned(t *testing.T) {
+	n := sim.Demo()
+	n.Start()
+	defer n.Close()
+
+	file := filepath.Join(t.TempDir(), "net.json")
+	proj, _ := project.Open(file)
+	s := server.New(proj, fstest.MapFS{})
+	call(t, s, "POST", "/api/devices", map[string]string{
+		"address": n.Devices[0].Address(), "username": sim.User, "password": sim.Pass,
+	}, 200)
+	d := proj.Devices()[0]
+	if len(d.TLSCert) != 64 {
+		t.Fatalf("no certificate recorded: %+v", d)
+	}
+	raw, _ := os.ReadFile(file)
+	if !bytes.Contains(raw, []byte(d.TLSCert)) {
+		t.Fatalf("not in the project file:\n%s", raw)
+	}
+
+	// The same address, as a project that knows it by another
+	// certificate.
+	other := bytes.Replace(raw, []byte(d.TLSCert), []byte(strings.Repeat("0", 64)), 1)
+	os.WriteFile(file, other, 0o600)
+	proj, _ = project.Open(file)
+	s = server.New(proj, fstest.MapFS{})
+	g := call(t, s, "POST", "/api/login", map[string]string{"username": sim.User, "password": sim.Pass}, 200)
+	if len(g.Nodes) != 1 || !strings.Contains(g.Nodes[0].Error, "certificate") {
+		t.Fatalf("read all the same: %+v", g.Nodes)
 	}
 }

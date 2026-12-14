@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/mattiaswal/koll/internal/project"
-	"github.com/mattiaswal/koll/internal/restconf"
 )
 
 // RestoreResult is one device in a restore. Status is differs or same
@@ -180,7 +179,7 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 				defer wg.Done()
 				ctx, cancel := context.WithTimeout(writing(r), 40*time.Second)
 				defer cancel()
-				c := restconf.New(j.d.Address, j.d.Username, j.d.Password, j.d.VerifyTLS)
+				c := s.client(j.d)
 				if apply {
 					j.res.Status = "restored"
 					if err := c.Put(ctx, "/ds/ietf-datastores:"+to, json.RawMessage(j.data)); err != nil {

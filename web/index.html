@@ -117,6 +117,28 @@
     </div>
   </form>
 </dialog>
+<dialog id="key-box">
+  <form id="key-form">
+    <h2>Koll needs its key</h2>
+    <p>Open the address Koll gave when it started, the one that ends in #key=. Or paste it here.</p>
+    <label>Address or key<input name="key" autocomplete="off" required></label>
+    <div class="row">
+      <button class="primary">Open</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="neighbors-box">
+  <form id="neighbors-form">
+    <h2>Send the login to the neighbors?</h2>
+    <p>These are next to a managed device and are not managed. Each one says itself what it is called and where it is reached, and nothing proves it. The login of the device next to it is sent to that address. Untick what you do not know.</p>
+    <div id="neighbors-list"></div>
+    <label class="tick"><input type="checkbox" name="deep"> Go on to what is found behind them, without asking</label>
+    <div class="row">
+      <button class="primary">Send the login</button>
+      <button type="button" id="neighbors-later">Not now</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="login-box">
   <form id="login-form">
     <h2>Log in to the devices</h2>

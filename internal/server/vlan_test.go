@@ -244,6 +244,7 @@ func TestVLANNotOverWifi(t *testing.T) {
 	post(t, s, "/api/devices", map[string]string{
 		"address": n.Devices[0].Address(), "username": sim.User, "password": sim.Pass,
 	}, &g, 200)
+	follow(t, s, &g)
 	ids := map[string]string{}
 	for _, node := range g.Nodes {
 		if node.Managed {
@@ -350,6 +351,7 @@ func TestVLANLongPath(t *testing.T) {
 	post(t, s, "/api/devices", map[string]string{
 		"address": n.Devices[0].Address(), "username": sim.User, "password": sim.Pass,
 	}, &g, 200)
+	follow(t, s, &g)
 	ids := map[string]string{}
 	for _, node := range g.Nodes {
 		if node.Managed {

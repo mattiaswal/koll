@@ -146,18 +146,71 @@ export interface Topology {
   // choose is set when no project is open yet and one is to be picked.
   project: { name: string; protected: boolean; sealed: boolean; choose?: boolean };
   version?: string;
+  // The neighbors that are not managed and that a login can be tried
+  // on. via is the managed device each is next to, and the port there.
+  neighbors?: Neighbor[];
+}
+
+export interface Neighbor {
+  id: string;
+  label: string;
+  address: string;
+  via: string;
+}
+
+// tryNeighbors tries the login of the device next to each neighbor on
+// it, and adds those that take it. With deep it goes on to what is
+// found behind them.
+export const tryNeighbors = (nodes: string[], deep: boolean) =>
+  call<{ added: number; topology: Topology }>("POST", "/api/neighbors", { nodes, deep });
+
+// The key the server wants with every request. Koll gives it in the
+// address it is opened with, after the #. It is kept in the browser,
+// for this address only, so that the page can be opened again without
+// it, and taken out of the address bar.
+let key = localStorage.getItem("koll-key") ?? "";
+function keyFromAddress() {
+  const given = /(?:^#|&)key=([0-9a-f]+)/.exec(location.hash);
+  if (!given) return false;
+  setKey(given[1]);
+  history.replaceState(null, "", location.pathname + location.search);
+  return true;
+}
+keyFromAddress();
+// The address with the key, given to a page that is already open.
+addEventListener("hashchange", () => {
+  if (keyFromAddress()) location.reload();
+});
+export function setKey(k: string) {
+  key = k;
+  localStorage.setItem("koll-key", k);
+}
+const keyed = (headers: Record<string, string> = {}) => (key ? { ...headers, "X-Koll-Key": key } : headers);
+// withKey puts the key in an address, for a stream of events and a
+// WebSocket, which cannot be given a header.
+export const withKey = (url: string) => (key ? `${url}${url.includes("?") ? "&" : "?"}key=${key}` : url);
+
+// locked is called when the server refuses the key, or wants one that
+// the page does not have.
+let locked = () => {};
+export function whenLocked(fn: () => void) {
+  locked = fn;
+}
+
+async function refused(res: Response) {
+  if (res.ok) return;
+  if (res.status === 401) locked();
+  const msg = await res.json().then((j) => j.error, () => res.statusText);
+  throw new Error(msg);
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    headers: keyed(body === undefined ? {} : { "Content-Type": "application/json" }),
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) {
-    const msg = await res.json().then((j) => j.error, () => res.statusText);
-    throw new Error(msg);
-  }
+  await refused(res);
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
@@ -300,11 +353,8 @@ export const cancelUpgrade = () => call<Upgrade>("POST", "/api/upgrade/cancel");
 // startUpgrade uploads the file and starts the upgrade. The form has
 // the fields type, canary and file.
 export async function startUpgrade(form: FormData): Promise<Upgrade> {
-  const res = await fetch("/api/upgrade", { method: "POST", body: form });
-  if (!res.ok) {
-    const msg = await res.json().then((j) => j.error, () => res.statusText);
-    throw new Error(msg);
-  }
+  const res = await fetch("/api/upgrade", { method: "POST", body: form, headers: keyed() });
+  await refused(res);
   return res.json();
 }
 
@@ -325,21 +375,15 @@ export async function restore(zip: File, to: "startup" | "running", nodes?: stri
   form.append("to", to);
   if (nodes) form.append("apply", "1");
   for (const n of nodes ?? []) form.append("nodes", n);
-  const res = await fetch("/api/restore", { method: "POST", body: form });
-  if (!res.ok) {
-    const msg = await res.json().then((j) => j.error, () => res.statusText);
-    throw new Error(msg);
-  }
+  const res = await fetch("/api/restore", { method: "POST", body: form, headers: keyed() });
+  await refused(res);
   return res.json();
 }
 
 // backup fetches the startup config of every device as one zip.
 export async function backup() {
-  const res = await fetch("/api/backup");
-  if (!res.ok) {
-    const msg = await res.json().then((j) => j.error, () => res.statusText);
-    throw new Error(msg);
-  }
+  const res = await fetch("/api/backup", { headers: keyed() });
+  await refused(res);
   const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "startup-config.zip";
   return {
     name,

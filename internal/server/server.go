@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,8 @@ type probe struct {
 	err  string
 	// denied is set when the device refused the login.
 	denied bool
+	// cert is the certificate the device showed, see Server.client.
+	cert string
 }
 
 type Server struct {
@@ -47,6 +50,9 @@ type Server struct {
 	// hosts is the host names requests may be made to, see GuardHost.
 	// Nil means any.
 	hosts []string
+	// key is what a request has to carry, see RequireKey. Empty means
+	// nothing.
+	key string
 
 	// SSHAddr gives the SSH address for a device address. The default
 	// is the same host on port 22.
@@ -79,6 +85,7 @@ func New(proj *project.Project, ui fs.FS) *Server {
 	s.mux.HandleFunc("POST /api/refresh", s.refresh)
 	s.mux.HandleFunc("POST /api/devices", s.addDevice)
 	s.mux.HandleFunc("POST /api/login", s.login)
+	s.mux.HandleFunc("POST /api/neighbors", s.tryNeighbors)
 	s.mux.HandleFunc("POST /api/project/unlock", s.unlockProject)
 	s.mux.HandleFunc("POST /api/project/password", s.setProjectPassword)
 	s.mux.HandleFunc("DELETE /api/devices/{id}", s.removeDevice)
@@ -138,7 +145,38 @@ func hostPart(address string) string {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.knownHost(sameOrigin(s.mux)).ServeHTTP(w, r)
+	s.knownHost(sameOrigin(s.keyed(s.mux))).ServeHTTP(w, r)
+}
+
+// KeyHeader is the header a request carries its key in.
+const KeyHeader = "X-Koll-Key"
+
+// RequireKey makes the server refuse what does not carry the key: in
+// the header, or as key in the query where a header cannot be set, as
+// for a stream of events and a WebSocket.
+//
+// The UI has no login, and localhost is every user of the machine.
+// Without the key any of them could configure the network and get a
+// shell on the devices. The page itself is served to anyone. There is
+// nothing in it.
+func (s *Server) RequireKey(key string) {
+	s.key = key
+}
+
+func (s *Server) keyed(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.key != "" && strings.HasPrefix(r.URL.Path, "/api/") {
+			got := r.Header.Get(KeyHeader)
+			if got == "" {
+				got = r.URL.Query().Get("key")
+			}
+			if subtle.ConstantTimeCompare([]byte(got), []byte(s.key)) != 1 {
+				fail(w, http.StatusUnauthorized, "this needs the key Koll was started with. Open the address Koll gave when it started, the one that ends in #key=")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // ProbeAll reads every device in the project, in parallel.
@@ -155,20 +193,21 @@ func (s *Server) ProbeAll(ctx context.Context) {
 	s.changed() // once for them all, the pages read everything anyway
 }
 
-func read(ctx context.Context, d project.Device) probe {
+func (s *Server) read(ctx context.Context, d project.Device) probe {
 	if d.Username == "" {
 		return probe{err: "Not logged in."}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
-	info, err := device.Probe(ctx, restconf.New(d.Address, d.Username, d.Password, d.VerifyTLS))
+	c := s.client(d)
+	info, err := device.Probe(ctx, c)
 	if err != nil {
 		var re *restconf.Error
 		denied := errors.As(err, &re) && (re.Status == http.StatusUnauthorized || re.Status == http.StatusForbidden)
 		return probe{err: err.Error(), denied: denied}
 	}
-	return probe{info: info}
+	return probe{info: info, cert: c.Cert()}
 }
 
 func (s *Server) probe(ctx context.Context, d project.Device) {
@@ -179,7 +218,7 @@ func (s *Server) probe(ctx context.Context, d project.Device) {
 }
 
 func (s *Server) readInto(ctx context.Context, d project.Device) {
-	p := read(ctx, d)
+	p := s.read(ctx, d)
 	s.mu.Lock()
 	s.probes[d.ID] = p
 	s.mu.Unlock()
@@ -189,20 +228,21 @@ func (s *Server) readInto(ctx context.Context, d project.Device) {
 // gives the first of them that answers, in the order they were given.
 // A neighbor advertises one address, and that is not always one that
 // can be reached from here.
-func reach(ctx context.Context, like project.Device, addrs []string) (project.Device, probe, bool) {
+func (s *Server) reach(ctx context.Context, like project.Device, addrs []string) (project.Device, probe, bool) {
 	probes := make([]probe, len(addrs))
 	var wg sync.WaitGroup
 	for i, a := range addrs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			probes[i] = read(ctx, project.Device{Address: a, Username: like.Username, Password: like.Password, VerifyTLS: like.VerifyTLS})
+			probes[i] = s.read(ctx, project.Device{Address: a, Username: like.Username, Password: like.Password, VerifyTLS: like.VerifyTLS})
 		}()
 	}
 	wg.Wait()
 	for i, a := range addrs {
 		if probes[i].info != nil {
-			return project.Device{Address: a, Username: like.Username, Password: like.Password, VerifyTLS: like.VerifyTLS}, probes[i], true
+			// It is added with the certificate it answered with.
+			return project.Device{Address: a, Username: like.Username, Password: like.Password, VerifyTLS: like.VerifyTLS, TLSCert: probes[i].cert}, probes[i], true
 		}
 	}
 	return project.Device{}, probe{}, false
@@ -213,6 +253,10 @@ func reach(ctx context.Context, like project.Device, addrs []string) (project.De
 // that answers is added, and its neighbors are tried in turn. One that
 // does not answer stays on the map as unmanaged, for the user to add
 // with other credentials.
+//
+// The login goes to whatever a neighbor says its address is. So this
+// is for a network that is known, as the ones Koll starts itself, and
+// for a user who has asked for it, see tryNeighbors.
 func (s *Server) Spread(ctx context.Context, from project.Device) {
 	tried := map[string]bool{}
 	queue := []project.Device{from}
@@ -220,27 +264,10 @@ func (s *Server) Spread(ctx context.Context, from project.Device) {
 		d := queue[0]
 		queue = queue[1:]
 
-		nodes := map[string]topology.Node{}
-		g := s.topology().Graph
-		for _, n := range g.Nodes {
-			nodes[n.ID] = n
-		}
 		var cands [][]string
-		for _, l := range g.Links {
-			other := l.B.Node
-			if l.B.Node == d.ID {
-				other = l.A.Node
-			} else if l.A.Node != d.ID {
-				continue
-			}
-			n := nodes[other]
-			// What is only known by its MAC address is a phone or a
-			// PC as a rule, and is not sent the password.
-			if n.Managed || n.Found != "" {
-				continue
-			}
+		for _, n := range neighbors(s.topology().Graph, func(id string) bool { return id == d.ID }) {
 			var addrs []string
-			for _, a := range n.Addresses {
+			for _, a := range n.addrs {
 				if !tried[a] {
 					tried[a] = true
 					addrs = append(addrs, a)
@@ -258,7 +285,7 @@ func (s *Server) Spread(ctx context.Context, from project.Device) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				if c, p, ok := reach(ctx, d, addrs); ok {
+				if c, p, ok := s.reach(ctx, d, addrs); ok {
 					found[i], probes[i] = &c, p
 				}
 			}()
@@ -301,6 +328,53 @@ type Topology struct {
 	Project ProjectState `json:"project"`
 	// Version is what this build of Koll is.
 	Version string `json:"version,omitempty"`
+	// Neighbors is the LLDP neighbors that are not managed and that
+	// the login of the device next to them can be tried on, when the
+	// user says so.
+	Neighbors []Neighbor `json:"neighbors"`
+}
+
+// Neighbor is a device that is not managed, next to one that is. It
+// says itself what it is called and where it is reached, and nothing
+// proves either. A login tried on it is sent to that address, so that
+// is only done when the user has seen what is asked for and where it
+// sits.
+type Neighbor struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Address string `json:"address"`
+	// Via is the managed device it is next to, and the port there.
+	Via string `json:"via"`
+	// From is that device, whose login is tried.
+	From string `json:"from"`
+
+	addrs []string
+}
+
+// neighbors finds them in a map. What is only known by its MAC address
+// is a phone or a PC as a rule, and is never among them.
+func neighbors(g *topology.Graph, loggedIn func(id string) bool) []Neighbor {
+	nodes := map[string]topology.Node{}
+	for _, n := range g.Nodes {
+		nodes[n.ID] = n
+	}
+	out := []Neighbor{}
+	seen := map[string]bool{}
+	for _, l := range g.Links {
+		for _, e := range [][2]topology.End{{l.A, l.B}, {l.B, l.A}} {
+			near, far := nodes[e[0].Node], nodes[e[1].Node]
+			if !near.Managed || !loggedIn(near.ID) || far.Managed || far.Found != "" || len(far.Addresses) == 0 || seen[far.ID] {
+				continue
+			}
+			seen[far.ID] = true
+			out = append(out, Neighbor{
+				ID: far.ID, Label: far.Label, Address: far.Addresses[0],
+				Via: strings.TrimSpace(near.Label + " " + e[0].Port), From: near.ID,
+				addrs: far.Addresses,
+			})
+		}
+	}
+	return out
 }
 
 // ProjectState is the project as the user sees it. Name is empty for a
@@ -341,7 +415,8 @@ func (s *Server) topology() Topology {
 	state := ProjectState{s.proj().Name(), s.proj().Protected(), s.proj().Sealed(), choose}
 	g := topology.Build(devs)
 	s.namePorts(g)
-	return Topology{g, s.proj().Layout(), followed, locked, state, s.Version}
+	in := func(id string) bool { return !slices.Contains(locked, id) }
+	return Topology{g, s.proj().Layout(), followed, locked, state, s.Version, neighbors(g, in)}
 }
 
 func (s *Server) getTopology(w http.ResponseWriter, r *http.Request) {
@@ -398,8 +473,8 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			addrs := append([]string{d.Address}, slices.DeleteFunc(slices.Clone(n.Addresses), func(a string) bool { return a == d.Address })...)
-			if found, _, ok := reach(r.Context(), d, addrs); ok {
-				d.Address = found.Address
+			if found, _, ok := s.reach(r.Context(), d, addrs); ok {
+				d.Address, d.TLSCert = found.Address, found.TLSCert
 			}
 			break
 		}
@@ -409,9 +484,65 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, err.Error())
 		return
 	}
+	// The login is not tried on its neighbors from here. They are in
+	// the answer, for the user to say which of them to try.
 	s.probe(r.Context(), d)
-	s.Spread(r.Context(), d)
 	reply(w, s.topology())
+}
+
+// tryNeighbors tries the login of a managed device on the neighbors
+// the user picked, and adds those that take it. With deep set it goes
+// on to the neighbors found behind them, and theirs, without asking.
+func (s *Server) tryNeighbors(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Nodes []string `json:"nodes"`
+		Deep  bool     `json:"deep"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var picked []Neighbor
+	for _, n := range s.topology().Neighbors {
+		if slices.Contains(req.Nodes, n.ID) {
+			picked = append(picked, n)
+		}
+	}
+	added := make([]*project.Device, len(picked))
+	var wg sync.WaitGroup
+	for i, n := range picked {
+		from, ok := s.proj().Device(n.From)
+		if !ok {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c, p, ok := s.reach(r.Context(), from, n.addrs)
+			if !ok {
+				return
+			}
+			if c, err := s.proj().Add(c); err == nil {
+				s.mu.Lock()
+				s.probes[c.ID] = p
+				s.mu.Unlock()
+				added[i] = &c
+			}
+		}()
+	}
+	wg.Wait()
+	count := 0
+	for _, c := range added {
+		if c == nil {
+			continue
+		}
+		count++
+		if req.Deep {
+			s.Spread(r.Context(), *c)
+		}
+	}
+	s.changed()
+	reply(w, map[string]any{"added": count, "topology": s.topology()})
 }
 
 // login tries a user and password on every device that needs a login.
@@ -435,8 +566,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	locked := s.topology().Locked
-	var opened []project.Device
-	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, d := range s.proj().Devices() {
 		if !slices.Contains(locked, d.ID) {
@@ -446,7 +575,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			defer wg.Done()
 			d.Username, d.Password = req.Username, req.Password
-			p := read(r.Context(), d)
+			p := s.read(r.Context(), d)
 			if p.denied {
 				return
 			}
@@ -454,20 +583,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			s.mu.Lock()
 			s.probes[d.ID] = p
 			s.mu.Unlock()
-			if p.info != nil {
-				mu.Lock()
-				opened = append(opened, d)
-				mu.Unlock()
-			}
 		}()
 	}
 	wg.Wait()
 	s.changed()
-	// As when a device is added, the login is tried on the neighbors
-	// that are not managed yet.
-	for _, d := range opened {
-		s.Spread(r.Context(), d)
-	}
 	reply(w, s.topology())
 }
 
@@ -549,8 +668,7 @@ func (s *Server) dial(node string) (*restconf.Client, error) {
 	if !ok {
 		return nil, fmt.Errorf("no device %s", node)
 	}
-	c := restconf.New(d.Address, d.Username, d.Password, d.VerifyTLS)
-	return c, nil
+	return s.client(d), nil
 }
 
 // routeVLAN answers which switches and links lie between two ends,

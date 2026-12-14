@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/mattiaswal/koll/internal/device"
@@ -464,6 +465,7 @@ func summary(t *topo) (string, colour) {
 
 // fit cuts or pads s to exactly w columns.
 func fit(s string, w int) string {
+	s = clean(s)
 	n := utf8.RuneCountInString(s)
 	if n > w {
 		r := []rune(s)
@@ -473,4 +475,20 @@ func fit(s string, w int) string {
 		return string(r[:max(w, 0)])
 	}
 	return s + strings.Repeat(" ", w-n)
+}
+
+// clean takes the control characters out of a text. Names come from
+// the network: a host name a phone asked DHCP with, an SSID, the text
+// of an alarm. Written as they are, one with an escape sequence in it
+// would be obeyed by the terminal.
+func clean(s string) string {
+	if strings.IndexFunc(s, unicode.IsControl) < 0 {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
 }

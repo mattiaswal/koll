@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"log"
@@ -27,6 +29,37 @@ import (
 	"github.com/mattiaswal/koll/web"
 )
 
+// accessKey gives the key the UI has to carry, see Server.RequireKey.
+// It is made once and kept in a file only the user can read, so that
+// an address that was opened or saved in a browser goes on working the
+// next time Koll is started. Where it cannot be kept it is made anew.
+func accessKey() string {
+	fresh := func() string {
+		b := make([]byte, 16)
+		if _, err := rand.Read(b); err != nil {
+			log.Fatal(err)
+		}
+		return hex.EncodeToString(b)
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return fresh()
+	}
+	dir = filepath.Join(dir, "koll")
+	file := filepath.Join(dir, "key")
+	if raw, err := os.ReadFile(file); err == nil {
+		if key := strings.TrimSpace(string(raw)); len(key) >= 32 {
+			return key
+		}
+	}
+	key := fresh()
+	if os.MkdirAll(dir, 0o700) == nil {
+		// It is not a project, and is not listed as one: see Peek.
+		os.WriteFile(file, []byte(key+"\n"), 0o600)
+	}
+	return key
+}
+
 // version is what this build of Koll is. make sets it from the latest
 // tag. A plain go build leaves it as it is here.
 var version = "dev"
@@ -39,9 +72,9 @@ func main() {
 	image := flag.String("qemu", "", "run against Infix virtual machines booted from this `image`, a disk image file or the images directory of a build, without a project file")
 	watch := flag.Bool("watch", true, "hold a notification stream open to each device and show changes as they happen")
 	bridge := flag.String("qemu-bridge", "virbr0", "host bridge for the management ports of the virtual machines")
-	app := flag.Bool("app", false, "run as a program on the desktop: show the UI in a window of its own, and stop when the window is closed")
+	noui := flag.Bool("noui", false, "show no window: serve the UI only, to open in a browser")
 	text := flag.Bool("tui", false, "show the UI in this terminal, for where there is no desktop")
-	browser := flag.String("browser", "", "the browser to show the window of -app with, of the Chromium kind. The default is the first one found")
+	browser := flag.String("browser", "", "the browser to show the window with, of the Chromium kind. The default is the first one found")
 	say := flag.Bool("version", false, "say which version of Koll this is, and stop")
 	flag.Parse()
 	if *say {
@@ -54,9 +87,13 @@ func main() {
 	if *fake || *image != "" {
 		*file = ""
 	}
-	if *app && *text {
-		log.Fatal("-app and -tui are two ways to show the UI, pick one")
+	if *noui && *text {
+		log.Fatal("-tui is a UI and -noui is none, pick one")
 	}
+	// Koll is a program on the desktop unless it is told otherwise:
+	// the UI is in a window of its own, and it stops when the window
+	// is closed.
+	app := !*noui && !*text
 	// The page is still served, for whoever wants it, on a port
 	// nobody has to pick.
 	if *text && !given["listen"] {
@@ -65,7 +102,7 @@ func main() {
 	// The window, when there is to be one.
 	var show func(url string) *exec.Cmd
 	said := func(url string) {}
-	if *app {
+	if app {
 		bin, err := window.Find(*browser)
 		if err != nil {
 			log.Fatal(err)
@@ -105,7 +142,7 @@ func main() {
 	// desktop, so the projects are kept in one place, and the user is
 	// asked which of them to open.
 	choose := ""
-	if (*app || *text) && !given["project"] && *file != "" {
+	if (app || *text) && !given["project"] && *file != "" {
 		dir, err := os.UserConfigDir()
 		if err != nil {
 			log.Fatal(err)
@@ -184,6 +221,8 @@ func main() {
 	if choose != "" {
 		s.Choose(choose)
 	}
+	key := accessKey()
+	s.RequireKey(key)
 	s.GuardHost(strings.FieldsFunc(*hosts, func(r rune) bool { return r == ',' || r == ' ' })...)
 	if sshAddr != nil {
 		s.SSHAddr = sshAddr
@@ -247,7 +286,9 @@ func main() {
 		cleanup()
 		log.Fatal(err)
 	}
-	url := "http://" + l.Addr().String()
+	// The key is after the #, which a browser keeps to itself: it is
+	// not sent to the server, and so is in no log of requests.
+	url := "http://" + l.Addr().String() + "/#key=" + key
 	log.Printf("serving on %s", url)
 	if show != nil {
 		said(url)

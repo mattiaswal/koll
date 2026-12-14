@@ -20,12 +20,11 @@ Koll has only been run against Infix. See
 
 ![Koll with a VLAN being planned between two ports](doc/overview.png)
 
-The picture shows a VLAN being set up between a port on `access5` and a
-port on `access4`. Only the two ports were picked by hand. Koll worked
-out the nine switches the VLAN has to pass and what changes on each. The
-devices here and in the other pictures are Infix virtual machines,
-started with `make sim`. `tollan` in the middle is the machine Koll runs
-on, which every device sees on its management port.
+The picture shows a VLAN being set up between the hosts `pc1` and `pc4`.
+Only the two hosts were picked by hand. Koll worked out the three
+switches the VLAN has to pass and what changes on each. The devices here
+and in the other pictures are the fake ones built into Koll, started
+with `make fakesim`.
 
 ## What it does
 
@@ -63,7 +62,11 @@ written to the one furthest away first.
 
 ## Install
 
-You need:
+A release has a Debian package for amd64, arm64 and armhf, the plain
+`koll` binary for the same three, and a program for Windows. The
+package installs with `sudo apt install ./koll_*.deb`.
+
+To build it yourself you need:
 
 - Go 1.27 or newer
 - Node.js 20 or newer, with npm
@@ -78,8 +81,8 @@ In the source directory:
     sudo make install
 
 That puts `koll` in `/usr/local/bin`, and an entry for it in the menu
-of the desktop. To install somewhere else,
-set `PREFIX`. In your home directory it needs no sudo:
+of the desktop. To install somewhere else, set `PREFIX`. In your home
+directory it needs no sudo:
 
     make install PREFIX=$HOME/.local
 
@@ -98,13 +101,15 @@ is there on such a system, and installs with
 
 The version is the latest git tag, such as `v1.2`. Without a tag it is
 the date and the commit. The same version is in the program: `koll
--version` prints it, and the page shows it at the bottom of the menu. A
-`koll` built with `go build` alone, without make, says `dev`. `make deb DEB_ARCH=arm64` builds for another
-architecture, `armhf`, `i386` and `riscv64` are the others it knows. The
-maintainer is your git name and email, or `DEB_MAINTAINER`.
+-version` prints it, and the page shows it at the bottom of the rail. A
+`koll` built with `go build` alone, without make, says `dev`.
+
+`make deb DEB_ARCH=arm64` builds for another architecture. `armhf`,
+`i386` and `riscv64` are the others it knows. The maintainer is your
+git name and email, or `DEB_MAINTAINER`.
 
 The package has the binary, the entry in the menu of the desktop and
-its icon. It recommends Chromium, for `koll -app`, and depends on
+its icon. It recommends Chromium, for the window, and depends on
 nothing.
 
 `go install` does not work on its own. The web UI is built with npm
@@ -120,32 +125,46 @@ To build it yourself, on any system:
     make web/dist
     GOOS=windows GOARCH=amd64 go build -o koll.exe .
 
-Start it from a terminal as on Linux. `koll.exe -app` shows the window
+Start it from a terminal as on Linux. `koll.exe` shows the window
 with Edge, which Windows has, or with Chrome, Chromium, Brave or
 Vivaldi when one of them is installed. `-tui` works in Windows
-Terminal and in the old console. The projects of those two are in
-`koll` under `%AppData%`.
+Terminal and in the old console. The projects are in `koll` under
+`%AppData%`.
 
 Two things are not there on Windows. `-qemu` is for Linux. And a second
-`koll.exe -app` starts a second Koll instead of opening a window on the
+`koll.exe` starts a second Koll instead of opening a window on the
 first, so do not start two on one project.
 
 ## Getting started
 
     koll
 
-Open http://127.0.0.1:8080 and add one device by address, with its user
-and password. Koll then tries the same login on every neighbor it
-reports, and on theirs, so one device usually brings in the whole
-network. A neighbor that does not accept the login is drawn dashed and
-can be added with its own.
+This shows the UI in a window of its own, and asks which project to
+open. The last line of the list is a new project, which you give a
+name. Koll stops when the window is closed. To have the UI in a browser
+instead, or in the terminal, see [Without the
+window](#without-the-window) and [In a terminal](#in-a-terminal).
+
+Add one device by address, with its user and password. Koll then lists
+the neighbors that device reports and asks whether to try the same
+login on them. Say yes, and tick the box to go on to what is found
+behind them, and one device usually brings in the whole network. A
+neighbor that does not accept the login is drawn dashed and can be
+added with its own.
+
+Koll asks first because a neighbor says itself what it is called and
+where it is reached, over LLDP, and nothing proves it. The login is
+sent to that address. Something plugged into a port can claim to be a
+switch to be sent the password of the network. So look at the list, and
+untick what you do not know. The count of neighbors in the lower right
+corner brings the question back.
 
 The next time Koll is started it knows the devices but not the login,
-and asks for it. One login is tried on all the devices. Those that do
-not take it are asked for again, so a network with two logins takes two
-rounds. Later puts the window away, and the Log in button in the top
-bar brings it back. A device whose password has been changed is asked
-for the same way.
+and asks for it. One login is tried on all the devices in the project.
+Those that do not take it are asked for again, so a network with two
+logins takes two rounds. Later puts the question away, and the Log in
+button in the top bar brings it back. A device whose password has been
+changed is asked for the same way.
 
 A device with several addresses advertises one of them over LLDP, and it
 can be one there is no route to from where Koll runs. So Koll tries
@@ -161,38 +180,37 @@ It tries them in this order and uses the first that answers:
    interface in.
 3. The rest, in the order the neighbor advertises them, IPv4 first.
 
-The devices and the layout of the map are saved in `network.json`, in
-the directory you start Koll from. Start it somewhere else and you
-get another, empty, project. To keep one in a fixed place, name it:
+The devices and the layout of the map are saved in the project, one
+file for each network, in `koll` in your config directory. To use a
+file somewhere else, name it:
 
-    koll -project ~/.config/koll/home.json
+    koll -project ~/networks/home.json
 
-The directory has to exist. With one file per network you can keep
-several, and start Koll with the one you want.
+The directory has to exist. Koll then asks nothing and opens that file.
 
 | Flag | Default | |
 |---|---|---|
-| `-listen` | `127.0.0.1:8080` | Where the UI is served. |
+| `-listen` | | Where the UI is served. A port of Koll's own choosing on localhost, and `127.0.0.1:8080` with `-noui`. |
 | `-host` | | Host names the UI may be opened under, with commas between. |
-| `-project` | `network.json` | The project file. Without it, `-app` and `-tui` ask which project to open. |
+| `-project` | | The project file. Without it Koll asks which project to open, and `-noui` uses `network.json`. |
 | `-watch` | `true` | Follow each device and show changes as they happen. |
-| `-app` | | Run as a program on the desktop, see below. |
-| `-browser` | | The browser `-app` shows its window with. |
+| `-noui` | | Show no window and serve the UI only, see below. |
+| `-browser` | | The browser the window is shown with. |
 | `-tui` | | Show the UI in the terminal, see below. |
 | `-qemu` | | Run against Infix in QEMU, see below. |
 | `-qemu-bridge` | `virbr0` | Host bridge for the virtual machines. |
 | `-sim` | | Run against built-in fake devices, see below. |
+| `-version` | | Say which version of Koll this is, and stop. |
 
-### As a program on the desktop
+### The window
 
-    koll -app
+    koll
 
-This shows the UI in a window of its own, and Koll stops when the window
-is closed. It is what the entry in the menu of the desktop starts. The
-web server is still there behind the window, on a port of its own
-choosing on localhost.
+The entry in the menu of the desktop starts Koll the same way. The web
+server is there behind the window, on a port of its own choosing on
+localhost.
 
-The projects are then kept in `koll` in your config directory,
+The projects are kept in `koll` in your config directory,
 `~/.config` on most systems, one file for each. Before anything else
 the window asks which of them to open, in a list that says how many
 devices each has and whether it has a password. If it has one, Koll
@@ -210,8 +228,26 @@ app mode: Chromium, Chrome, Brave, Edge or Vivaldi, the first one found.
 otherwise, with a profile of its own, and as a private window, so it
 does not offer to remember the passwords of the devices. The width of
 the panel is for the same reason not remembered between runs. Without
-such a browser, run `koll` without `-app` and open the address in any
-browser.
+such a browser, use `-noui` or `-tui`.
+
+### Without the window
+
+    koll -noui
+
+This serves the UI and shows nothing, for a browser of your own choice
+or for a machine that is reached from another. Koll says where it
+serves, with a key at the end:
+
+    serving on http://127.0.0.1:8080/#key=5f0c...
+
+Open that address. The browser remembers the key, so after the first
+time http://127.0.0.1:8080 is enough. The key is the same every time
+Koll is started. See [Before you put it on a
+network](#before-you-put-it-on-a-network) for what it is for.
+
+The project is `network.json` in the directory Koll is started from,
+unless `-project` names another. Start it somewhere else and you get
+another, empty, project. Koll runs until it is stopped with Ctrl-C.
 
 ### In a terminal
 
@@ -220,7 +256,7 @@ browser.
 This shows the UI in the terminal Koll is started in, for where there is
 no desktop: over SSH, or on a console. It asks for the login the same
 way the page does, and before that which project to open, among the
-same ones as `-app` has. Tab fills in a name, and a name that is not
+same ones as the window has. Tab fills in a name, and a name that is not
 there makes a new project. With `-project` it opens that file. Do not
 run both on one project at a time, since each writes the file.
 
@@ -236,6 +272,7 @@ with its addresses, alarms and ports.
 | Tab, `1` to `4` | Another list. |
 | `r` | Read every device again. |
 | `a` | Add a device. |
+| `n` | Try the login on the neighbors that are not managed, after asking. |
 | `/` | Find a device by name, address, model or MAC. Enter alone goes to the next. |
 | `l` | Log in to the devices that need it. |
 | `P` | Give the project password, or set, change or remove it. |
@@ -259,9 +296,10 @@ In an open device:
 An address change shows what it means before it is written, as on the
 page, and asks whether to save to startup. An upgrade asks for the type
 of device, the software file, which is a path on the machine Koll runs
-on, and the canary. Tab fills in the path as in a shell. It then shows each device as it goes. Putting that
-away with Esc does not stop the upgrade, and `u` shows it again. `c`
-cancels it, after asking, until the devices are restarted.
+on, and the canary. Tab fills in the path as in a shell. It then shows
+each device as it goes. Putting that away with Esc does not stop the
+upgrade, and `u` shows it again. `c` cancels it, after asking, until
+the devices are restarted.
 
 The console takes over the terminal until you log out of the device.
 Ctrl-] closes it from this end. It is the same session as the page
@@ -271,7 +309,7 @@ Changes show as they happen, as on the page. A new VLAN and a new IP
 network on a VLAN are made by pointing at the map, and are not here.
 The page is served at the same time for those, at the address in the
 top right corner: a port of its own choosing on localhost, unless
-`-listen` says another. Colours are left out when `NO_COLOR` is set.
+`-listen` says another. Colors are left out when `NO_COLOR` is set.
 
 The screen is drawn with plain terminal escape sequences and not with
 the curses library, which would have to be linked in.
@@ -280,8 +318,13 @@ the curses library, which would have to be linked in.
 
 The UI has no login of its own. Once the devices are logged in to,
 anyone who can open the UI can configure them and get a shell on them,
-so keep it on localhost. Requests from other
-web sites are refused.
+so keep it on localhost. Requests from other web sites are refused.
+
+Localhost is every user of the machine, so the UI also wants a key. It
+is in the address Koll gives when it starts, after `#key=`, and nothing
+is answered without it. Koll makes the key once and keeps it in
+`koll/key` in your config directory, readable by you only. Remove the
+file to get a new one. The window and `-tui` are given the key by Koll.
 
 The UI answers when it is opened by IP address or as `localhost`. Under
 any other name it refuses, unless the name is given with `-host`. This
@@ -309,9 +352,18 @@ once more, the rest of the project is as it was. Anyone who has the
 file can try passwords against it for as long as they like, so pick one
 that is not easy to guess.
 
-Device certificates are not verified, since they are usually self
-signed. The SSH host key of a device is stored the first time the
-console connects and has to be the same after that.
+Device certificates are not verified against an authority, since they
+are usually self signed. A device is held to the certificate it showed
+the first time it was read, and to the SSH host key it showed the first
+time the console connected. Both are stored in the project file. If
+one of them changes, Koll does not send the login and says so on the
+device. That happens when a device is reinstalled or reset to factory
+settings: remove it from the project and add it again. If the device
+was not touched, someone may be between it and Koll.
+
+A login is saved for the address it was given for. If the address of a
+device is changed in the project file, the project does not open with
+its password until the address is put back.
 
 ## Trying it without hardware
 
@@ -321,9 +373,9 @@ console connects and has to be the same after that.
 
 This boots nine Infix virtual machines, wired as a ring of four with
 access switches chained off it, and opens Koll on them. The two
-switches at the ends of the chains have a wifi link between them. They are up
-in well under a minute with KVM. Ctrl-C stops them. Nothing is kept
-between runs.
+switches at the ends of the chains have a wifi link between them. They
+are up in well under a minute with KVM. Closing the window stops them,
+and so does Ctrl-C. Nothing is kept between runs.
 
 It needs:
 
@@ -368,7 +420,7 @@ image.
 
     make fakesim
 
-This runs against ten fake switches built into Koll. It starts at
+This opens Koll on ten fake switches built into it. It starts at
 once and needs nothing installed. It also has hosts on the access
 ports, two phones on an access point and a few more alarms, which the
 QEMU network does not.
@@ -404,10 +456,10 @@ again. The buttons in the lower corner zoom, and show the whole network.
 
 Click a device for its ports, addresses, software and alarms. Click a
 link for what each end reports. That is shown in a panel to the right
-of the map, and is gone when nothing is picked. The panel
-grows to fit what it shows and then stays that wide. Drag its edge to
-set the width yourself. In a list, a click picks the device and a double
-click shows it on the map.
+of the map, and is gone when nothing is picked. The panel grows to fit
+what it shows and then stays that wide. Drag its edge to set the width
+yourself. In a list, a click picks the device and a double click shows
+it on the map.
 
 ![The map](doc/map.png)
 
@@ -415,9 +467,9 @@ What the look of a device says:
 
 | | |
 |---|---|
-| Number at the upper corner | How many alarms it has, in the colour of the worst one: critical, major, minor, warning. |
+| Number at the upper corner | How many alarms it has, in the color of the worst one: critical, major, minor, warning. |
 | Red all around | It has a critical alarm. |
-| Dot at the lower corner | Its running config is not saved to startup. |
+| Small square at the lower corner | Its running config is not saved to startup. |
 | Red frame | It does not answer. |
 | Orange frame | It is the one you picked. |
 | Orange ring | It is on the path of the VLAN you are setting up, or on the IP network you picked in the list. |
@@ -433,7 +485,7 @@ And a link:
 | Thin and pale | It goes to a device that is not managed. |
 | Orange | It is picked, or it goes to the device you picked. |
 | Thick and orange | It is on the path of the VLAN you are setting up. |
-| Dashed in the warning colour | Some VLAN does not get across it. |
+| Dashed in the warning color | Some VLAN does not get across it. |
 
 ### Links
 
@@ -445,7 +497,7 @@ Two stations on one access point hear each other's LLDP, because the
 access point relays it. That is not a link, and it is not drawn.
 
 A VLAN gets across a link when both ends carry it the same way, or when
-it is untagged towards a port with no VLANs at all, which is how an
+it is untagged toward a port with no VLANs at all, which is how an
 access port meets a plain port. Anything else is marked.
 
 ### What does not speak LLDP
@@ -463,11 +515,13 @@ Such a node is named by its host name when an Infix device knows one.
 That is the name it asked a DHCP server on an Infix device with, or the
 name it gives itself over mDNS. Without a name it is named by an IP
 address when a managed device has one for its MAC address in the ARP or
-neighbor table, and by the MAC address when not. Its place is not saved until it is moved, since a phone comes
-and goes. Until then the hosts of one device are spread around it. What
-the link to such a node carries, the SSID, the signal and the VLAN, is
-shown when the node or the link is picked. The password of a device is
-never tried on it.
+neighbor table, and by the MAC address when not.
+
+Its place is not saved until it is moved, since a phone comes and goes.
+Until then the hosts of one device are spread around it. What the link
+to such a node carries, the SSID, the signal and the VLAN, is shown
+when the node or the link is picked. The password of a device is never
+tried on it.
 
 Hide unmanaged, on the map, takes away everything that is not managed:
 these, and the LLDP neighbors too. Show unmanaged puts them back. The
@@ -501,17 +555,17 @@ shows in under a second on a network where the devices answer quickly.
 Koll asks for nothing on a timer, so a network where nothing happens is
 left alone.
 
-While you type in a field or drag a device, the page
-holds back what is new until you are done.
+While you type in a field or drag a device, the page holds back what
+is new until you are done.
 
 This needs a device that serves the streams and reports changes to its
-state, which Infix does with the changes planned for v26.11. A
-device that does not is not followed. It is as it was when it was last
+state, which Infix does with the changes planned for v26.11. A device
+that does not is not followed. It is as it was when it was last
 read, its panel says so, and Refresh reads it again. Koll keeps
 trying to open its streams, so it is followed once it serves them.
 
 A device that stops answering shows as unreachable when its stream
-breaks. That can take a couple of minutes for a device that just goes
+breaks. That can take a couple of minutes for a device that goes
 silent, since a quiet stream is normal.
 
 ## VLAN between two ends
@@ -525,13 +579,14 @@ as soon as the second end is picked. Preview lists what changes on each
 switch. Apply writes it.
 
 A picked port becomes an untagged access port, with its PVID set. If you
-pick the port that leads towards the other end, the VLAN just arrives
-tagged on it and no access port is set there. Every link between the
+pick the port that leads toward the other end, the VLAN arrives tagged
+on it and no access port is set there. Every link between the
 ends carries the VLAN tagged, also on the switches you never clicked.
 
 "Between the ends" means every link that traffic from one end to the
-other could take, not just the shortest way. In a ring that is both ways
-around, and with two cables between two switches it is both cables.
+other could take, and the shortest way is only one of them. In a ring
+that is both ways around, and with two cables between two switches it
+is both cables.
 Which of them forwards is up to spanning tree, and that changes when a
 link is lost, so the VLAN has to be on all of them to keep working. A
 branch that leads nowhere between the ends is left alone. Tick "Shortest
@@ -574,13 +629,13 @@ Things to know:
 A device can take a change into its configuration, answer that all went
 well, and then fail to put it into effect. So after writing a VLAN or a
 VLAN interface, Koll reads the device and looks for the change in
-its state. If it is not there, the device is
-reported as failed, with what is missing, and the devices after it are
-not written to. The configuration and the state of that one device then
-differ, and its log says why.
+its state. If it is not there, the device is reported as failed, with
+what is missing, and the devices after it are not written to. The
+configuration and the state of that one device then differ, and its
+log says why.
 
-This has happened. An earlier Infix build could not change a
-bridge that ran spanning tree and had a VLAN: the kernel refused with
+This has happened. An earlier Infix build could not change a bridge
+that ran spanning tree and had a VLAN: the kernel refused with
 "MST mode can't be changed while VLANs exist", and every later change to
 that bridge was stored but not done. That is fixed in Infix since. On a
 device with the older software, a second VLAN or an IP network on such a
@@ -621,8 +676,8 @@ New SSID puts one wifi network on several access points. Give the SSID
 and the passphrase, and tick the bands and the access points. Every
 device with a wifi radio is offered. Each one gets an interface per
 band, on the radio that is set to that band, named `wifi0` and up
-unless you give a name for the band. A radio that is not set to any band and has
-nothing on it is set to the band that is asked for.
+unless you give a name for the band. A radio that is not set to any
+band and has nothing on it is set to the band that is asked for.
 
 The passphrase is put in the keystore of each device, and is not kept
 by Koll. For an SSID that a device already has, the passphrase can be
@@ -642,9 +697,9 @@ the way, the same as a VLAN between two ends. On the uplink port the
 VLAN is tagged, or untagged if you say so. The VLAN takes the shortest
 way only, so it makes no loop and no spanning tree is turned on. Tick
 the redundant links to have it on every way there is, with spanning
-tree where that is a loop. Without an uplink the VLAN
-is only put on the access points. One access point can be given another
-VLAN than the others, in the field on its line.
+tree where that is a loop. Without an uplink the VLAN is only put on
+the access points. One access point can be given another VLAN than the
+others, in the field on its line.
 
 What Koll will not do is said in the preview, and then nothing can be
 applied: a device where the country code for wifi is not set, a radio
@@ -675,10 +730,10 @@ access points and were steered to 5 GHz.
 Disable unused ports reads every device again and lists the Ethernet
 ports that are switched on and have a link alarm. A port whose alarm is
 shelved has none and is left on, see [Alarms](#alarms). On a device
-without alarms, every port that is on without link is listed. Nothing is
-changed until
-you press the button under the list. The devices are then read once
-more, and a port where the link came up in the meantime is left alone.
+without alarms, every port that is on without link is listed. Nothing
+is changed until you press the button under the list. The devices are
+then read once more, and a port where the link came up in the meantime
+is left alone.
 
 A port that is switched off stays dark when something is plugged in.
 There is no button to switch ports on again yet. That is done on the
@@ -777,7 +832,7 @@ what decides whether a file fits.
 The order is there so that a device others are reached through does not
 go down before they have been told to restart. It comes from the map,
 counting links from where this machine is on it. If a device still
-answers on its old run afterwards, the restart is asked for again.
+answers on its old run afterward, the restart is asked for again.
 
 A device that does not answer is not given up on at once. One on a poor
 link drops off the network now and then, so Koll keeps trying for
@@ -785,10 +840,10 @@ five minutes and shows that it is waiting. Pick a canary with a good
 connection: while Koll waits for the canary, nothing else happens.
 
 Koll sends the file to each device over RESTCONF, in pieces of 512 KiB.
-A file can be at most 1 GiB.
-The devices do not have to reach this machine, so it works through NAT
-and with a firewall here. A device holds the file in memory until it is
-installed, and needs that much free.
+A file can be at most 1 GiB. The devices do not have to reach this
+machine, so it works through NAT and with a firewall here. A device
+holds the file in memory until it is installed, and needs that much
+free.
 
 This takes Infix with the `upload-bundle` operation, from the
 2026-12-02 revision of `infix-system`. A device with older software
@@ -806,12 +861,12 @@ Things to know:
   written, with the version before and after for you to check.
 - One device failing does not hold back the rest. They still restart
   into the new software.
-- A running upgrade can be cancelled until the devices are restarted,
+- A running upgrade can be canceled until the devices are restarted,
   which is while the file is sent and installed. No device has then
   changed what it runs. A device that had time to install the file gets
   its boot order put back, so it starts the old software as before. A
   canary that already restarted stays on the new software.
-- Once the devices are being restarted it cannot be cancelled, and
+- Once the devices are being restarted it cannot be canceled, and
   there is no rollback.
 
 ## Console
@@ -869,7 +924,7 @@ LLDP neighbors. With an older one, each device is added by address.
     internal/sim        fake devices, for the tests and -sim
     internal/qemu       real Infix virtual machines, for -qemu
     internal/tui        the UI in a terminal, for -tui
-    internal/window     the window of -app
+    internal/window     the window
     web                 the UI, TypeScript with Cytoscape.js and xterm.js
 
 `make test` runs the tests against the fake devices.

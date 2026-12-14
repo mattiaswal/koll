@@ -71,3 +71,46 @@ func TestPassword(t *testing.T) {
 		t.Fatal("still protected")
 	}
 }
+
+// A login is not given to another address than the one it was saved
+// for, and a vault with settings Koll never wrote is not tried.
+func TestVaultIsBoundToAddress(t *testing.T) {
+	KDFTime, KDFMemory = 1, 64
+	path := filepath.Join(t.TempDir(), "net.json")
+	p, _ := Open(path)
+	p.Add(Device{Address: "10.0.0.1", Username: "admin", Password: "s3cret"})
+	if err := p.SetPassword("open sesame"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+
+	moved := bytes.Replace(raw, []byte(`"10.0.0.1"`), []byte(`"10.6.6.6"`), 1)
+	os.WriteFile(path, moved, 0o600)
+	p, _ = Open(path)
+	if _, err := p.Unlock("open sesame"); err == nil || err == ErrWrongPassword {
+		t.Fatalf("a login for 10.0.0.1 was given to 10.6.6.6: %v", err)
+	}
+	if d := p.Devices()[0]; d.Username != "" || !p.Sealed() {
+		t.Fatalf("unlocked all the same: %+v", d)
+	}
+
+	for _, bad := range []string{`"threads": 0`, `"memory": 4000000000`, `"time": 0`} {
+		field := bad[:bytes.IndexByte([]byte(bad), ':')]
+		i := bytes.Index(raw, []byte(field))
+		j := i + bytes.IndexByte(raw[i:], ',')
+		os.WriteFile(path, append(append(append([]byte{}, raw[:i]...), bad...), raw[j:]...), 0o600)
+		p, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Unlock("open sesame"); err == nil || err == ErrWrongPassword {
+			t.Fatalf("%s: %v", bad, err)
+		}
+	}
+
+	os.WriteFile(path, raw, 0o600)
+	p, _ = Open(path)
+	if got, err := p.Unlock("open sesame"); err != nil || len(got) != 1 {
+		t.Fatalf("the file as it was: %v, %v", got, err)
+	}
+}

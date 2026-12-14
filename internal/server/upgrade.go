@@ -510,8 +510,17 @@ func (s *Server) runUpgrade(u *Upgrade) {
 	finish("done", "")
 }
 
+// client is the way to a device. The device is held to the
+// certificate it showed the first time, which is recorded here when
+// this is that time.
 func (s *Server) client(d project.Device) *restconf.Client {
-	return restconf.New(d.Address, d.Username, d.Password, d.VerifyTLS)
+	c := restconf.New(d.Address, d.Username, d.Password, d.VerifyTLS)
+	c.Pin(d.TLSCert, func(fp string) {
+		if d.ID != "" {
+			s.proj().SetTLSCert(d.ID, fp)
+		}
+	})
+	return c
 }
 
 // readSoftware reads the software state, and keeps trying for a while

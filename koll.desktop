@@ -2,7 +2,7 @@
 Type=Application
 Name=Koll
 Comment=Configure a network of RESTCONF devices as one unit
-Exec=koll -app
+Exec=koll
 Icon=koll
 Terminal=false
 Categories=Network;
