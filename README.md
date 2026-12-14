@@ -97,7 +97,9 @@ is there on such a system, and installs with
     sudo apt install ./koll_*.deb
 
 The version is the latest git tag, such as `v1.2`. Without a tag it is
-the date and the commit. `make deb DEB_ARCH=arm64` builds for another
+the date and the commit. The same version is in the program: `koll
+-version` prints it, and the page shows it at the bottom of the menu. A
+`koll` built with `go build` alone, without make, says `dev`. `make deb DEB_ARCH=arm64` builds for another
 architecture, `armhf`, `i386` and `riscv64` are the others it knows. The
 maintainer is your git name and email, or `DEB_MAINTAINER`.
 

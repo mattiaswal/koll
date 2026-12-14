@@ -135,6 +135,7 @@ main { flex: 1; display: flex; min-height: 0; }
 #rail button svg { color: var(--muted); }
 #rail button:hover:not(:disabled) { background: var(--hover); }
 #rail button[hidden] { display: none; }
+#version { margin-top: auto; padding: 14px 14px 4px; font: 11px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 #rail button.view.on, #rail button.view.on:hover { background: var(--text); color: var(--surface); font-weight: 600; }
 #rail button.view.on svg { color: var(--surface); }
 #rail b {
@@ -337,7 +338,7 @@ dialog .error:empty { display: none; }
 
 @media (max-width: 1000px) {
   #rail { width: 54px; }
-  #rail span, #rail h3 { display: none; }
+  #rail span, #rail h3, #version { display: none; }
   #rail b { position: absolute; top: 1px; right: 1px; min-width: 16px; padding: 0 4px; font-size: 10px; }
   #rail button { position: relative; justify-content: center; }
   #search { width: 150px; }

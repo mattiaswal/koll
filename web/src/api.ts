@@ -145,6 +145,7 @@ export interface Topology {
   // one whose password has not been given since Koll was started.
   // choose is set when no project is open yet and one is to be picked.
   project: { name: string; protected: boolean; sealed: boolean; choose?: boolean };
+  version?: string;
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {

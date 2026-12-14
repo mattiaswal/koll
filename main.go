@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -26,6 +27,10 @@ import (
 	"github.com/mattiaswal/koll/web"
 )
 
+// version is what this build of Koll is. make sets it from the latest
+// tag. A plain go build leaves it as it is here.
+var version = "dev"
+
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8080", "address to serve the UI on")
 	hosts := flag.String("host", "", "host `names` the UI may be opened under, with commas between. By IP address and as localhost it always may")
@@ -37,7 +42,12 @@ func main() {
 	app := flag.Bool("app", false, "run as a program on the desktop: show the UI in a window of its own, and stop when the window is closed")
 	text := flag.Bool("tui", false, "show the UI in this terminal, for where there is no desktop")
 	browser := flag.String("browser", "", "the browser to show the window of -app with, of the Chromium kind. The default is the first one found")
+	say := flag.Bool("version", false, "say which version of Koll this is, and stop")
 	flag.Parse()
+	if *say {
+		fmt.Println("koll", version)
+		return
+	}
 	given := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
 
@@ -170,6 +180,7 @@ func main() {
 	close(ready)
 
 	s := server.New(proj, web.FS())
+	s.Version = version
 	if choose != "" {
 		s.Choose(choose)
 	}

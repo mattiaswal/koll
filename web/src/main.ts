@@ -3144,6 +3144,7 @@ function askLogin() {
   }
   if (choose.open) choose.close();
   $("#project").textContent = p.name + (p.sealed ? " (locked)" : "");
+  $("#version").textContent = topo.version ? `Koll ${topo.version}` : "";
   $<HTMLButtonElement>("#projpass").disabled = p.name === "";
   const unlock = $<HTMLDialogElement>("#unlock-box");
   if (p.sealed && !unlockLater) {

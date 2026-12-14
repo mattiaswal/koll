@@ -28,8 +28,10 @@ web/dist: web/node_modules web/index.html $(wildcard web/src/*)
 	cd web && npm run build
 	touch $@
 
+# The version is put in the binary, see VERSION below. It is the one at
+# the time of the build: a new tag alone does not build koll again.
 koll: web/dist $(shell find . -name "*.go" -not -path "./web/node_modules/*")
-	go build -o $@ .
+	go build -ldflags="-X main.version=$(VERSION)" -o $@ .
 
 install: koll install-data
 	$(INSTALL) -d $(DESTDIR)$(BINDIR)
@@ -47,7 +49,8 @@ uninstall:
 	rm -f $(DESTDIR)$(DATADIR)/applications/koll.desktop
 	rm -f $(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/koll.svg
 
-# A Debian package, built with dpkg-deb alone. The version is the
+# A Debian package, built with dpkg-deb alone. The version, of the
+# package and in the binary, is the
 # latest tag, and without one the date and commit, which sorts before
 # any release. DEB_ARCH builds for another architecture than this one.
 VERSION        ?= $(shell v=$$(git describe --tags --match 'v[0-9]*' 2>/dev/null | sed 's/^v//; s/-/+/; s/-/./'); \
@@ -69,7 +72,7 @@ deb: web/dist
 	$(INSTALL) -d $(DEB_ROOT)/DEBIAN $(DEB_ROOT)/usr/bin $(DEB_ROOT)/usr/share/doc/koll
 	# Without cgo the binary needs no libc, so the package installs
 	# on older releases than the one it was built on.
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH_$(DEB_ARCH)) go build -trimpath -ldflags="-s -w" -o $(DEB_ROOT)/usr/bin/koll .
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH_$(DEB_ARCH)) go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o $(DEB_ROOT)/usr/bin/koll .
 	chmod 0755 $(DEB_ROOT)/usr/bin/koll
 	$(MAKE) install-data DESTDIR=$(DEB_ROOT) PREFIX=/usr
 	$(INSTALL) -m 0644 LICENSE $(DEB_ROOT)/usr/share/doc/koll/copyright

@@ -55,6 +55,8 @@ type Server struct {
 	// reach it on, for a device with older software to fetch an
 	// upgrade file from.
 	LocalAddr func(address string) (string, error)
+	// Version is what this build of Koll is, for the page to show.
+	Version string
 	// Origin is the map node this machine is at, for working out
 	// which devices are behind which. Empty means find it: the
 	// unmanaged node with one of this machine's addresses or its name.
@@ -297,6 +299,8 @@ type Topology struct {
 	// Project says what the project is called and how its logins are
 	// kept.
 	Project ProjectState `json:"project"`
+	// Version is what this build of Koll is.
+	Version string `json:"version,omitempty"`
 }
 
 // ProjectState is the project as the user sees it. Name is empty for a
@@ -337,7 +341,7 @@ func (s *Server) topology() Topology {
 	state := ProjectState{s.proj().Name(), s.proj().Protected(), s.proj().Sealed(), choose}
 	g := topology.Build(devs)
 	s.namePorts(g)
-	return Topology{g, s.proj().Layout(), followed, locked, state}
+	return Topology{g, s.proj().Layout(), followed, locked, state, s.Version}
 }
 
 func (s *Server) getTopology(w http.ResponseWriter, r *http.Request) {
