@@ -32,6 +32,8 @@ on, which every device sees on its management port.
 See the network:
 
 - A map of the devices and the links between them, wired and wifi.
+- Hosts that say nothing over LLDP, such as phones and cameras, each
+  on the port or the access point it was found on.
 - What every link carries: speed, VLANs, spanning tree state, signal.
 - The IP addresses and networks in use, and who is on each.
 - Alarms, on the device that has them, as they happen.
@@ -56,7 +58,8 @@ Look after the devices:
 - A console on any device, in the browser.
 
 Nothing is written to a device before you have seen what will change
-and pressed a button to apply it.
+and pressed a button to apply it. A change to several devices is
+written to the one furthest away first.
 
 ## Install
 
@@ -118,8 +121,8 @@ To build it yourself, on any system:
 Start it from a terminal as on Linux. `koll.exe -app` shows the window
 with Edge, which Windows has, or with Chrome, Chromium, Brave or
 Vivaldi when one of them is installed. `-tui` works in Windows
-Terminal and in the old console. The project file of those two is
-`koll\network.json` under `%AppData%`.
+Terminal and in the old console. The projects of those two are in
+`koll` under `%AppData%`.
 
 Two things are not there on Windows. `-qemu` is for Linux. And a second
 `koll.exe -app` starts a second Koll instead of opening a window on the
@@ -169,7 +172,7 @@ several, and start Koll with the one you want.
 |---|---|---|
 | `-listen` | `127.0.0.1:8080` | Where the UI is served. |
 | `-host` | | Host names the UI may be opened under, with commas between. |
-| `-project` | `network.json` | The project file. With `-app` and `-tui` the default is in your config directory. |
+| `-project` | `network.json` | The project file. Without it, `-app` and `-tui` ask which project to open. |
 | `-watch` | `true` | Follow each device and show changes as they happen. |
 | `-app` | | Run as a program on the desktop, see below. |
 | `-browser` | | The browser `-app` shows its window with. |
@@ -187,10 +190,17 @@ is closed. It is what the entry in the menu of the desktop starts. The
 web server is still there behind the window, on a port of its own
 choosing on localhost.
 
-The project file is then `koll/network.json` in your config directory,
-`~/.config` on most systems, unless `-project` names another. Started a
-second time while it runs, Koll opens one more window on the one that
-runs.
+The projects are then kept in `koll` in your config directory,
+`~/.config` on most systems, one file for each. Before anything else
+the window asks which of them to open, in a list that says how many
+devices each has and whether it has a password. If it has one, Koll
+asks for it next. The last line of the list is a new project, which
+you give a name. A `network.json` that an older Koll left there is the
+project `network`. To open another project, start Koll again. With
+`-project` Koll asks nothing and opens that file.
+
+Started a second time while it runs, Koll opens one more window on the
+one that runs.
 
 The window is that of an installed browser of the Chromium kind, in its
 app mode: Chromium, Chrome, Brave, Edge or Vivaldi, the first one found.
@@ -207,9 +217,10 @@ browser.
 
 This shows the UI in the terminal Koll is started in, for where there is
 no desktop: over SSH, or on a console. It asks for the login the same
-way the page does. The project file is the same one as with `-app`,
-unless `-project` names another, so the two show the same network. Do
-not run both on one project at a time, since each writes the file.
+way the page does, and before that which project to open, among the
+same ones as `-app` has. Tab fills in a name, and a name that is not
+there makes a new project. With `-project` it opens that file. Do not
+run both on one project at a time, since each writes the file.
 
 There are four lists: the devices, the links between them, the alarms
 and the IP networks. Enter on a device, or on an alarm, opens the device
@@ -356,8 +367,9 @@ image.
     make fakesim
 
 This runs against ten fake switches built into Koll. It starts at
-once and needs nothing installed. It also has hosts on the access ports
-and a few more alarms, which the QEMU network does not.
+once and needs nothing installed. It also has hosts on the access
+ports, two phones on an access point and a few more alarms, which the
+QEMU network does not.
 
 The fake devices only know what Koll asks them. Several bugs were
 only found on real Infix, so what works here is not proof.
@@ -424,6 +436,10 @@ on, and mesh points list their peers.
 Two stations on one access point hear each other's LLDP, because the
 access point relays it. That is not a link, and it is not drawn.
 
+A VLAN gets across a link when both ends carry it the same way, or when
+it is untagged towards a port with no VLANs at all, which is how an
+access port meets a plain port. Anything else is marked.
+
 ### What does not speak LLDP
 
 A phone or a camera says nothing over LLDP. It is on the map all the
@@ -443,10 +459,6 @@ and goes. The password of a device is never tried on it.
 Hide unmanaged, on the map, takes away everything that is not managed:
 these, and the LLDP neighbors too. Show unmanaged puts them back. The
 choice is kept in the browser.
-
-A VLAN gets across a link when both ends carry it the same way, or when
-it is untagged towards a port with no VLANs at all, which is how an
-access port meets a plain port. Anything else is marked.
 
 ### What is current and what is not
 
@@ -518,6 +530,10 @@ Things to know:
   without spanning tree is the dangerous case.
 - Nothing is removed. A port that is an access port in another VLAN is
   refused, not moved.
+- The switch furthest from this machine is written to first, so one
+  that is cut off by the change does not take the ones behind it along
+  before they have had theirs. An SSID and a network on a VLAN are
+  written the same way.
 - Apply stops at the first switch that fails. The switches before it
   keep the change.
 - Koll does not remember the VLANs it made. It reads them back from
@@ -606,10 +622,23 @@ that has a station or a mesh point on it, a bridge that filters on VLAN
 when no VLAN is given.
 
 The passphrase, the radio and the interfaces are written to a device
-as one change. It has been run against Infix in QEMU with simulated
-radios, where a station got on the new SSID with the passphrase. A
-machine there has one radio, so two bands on one device, and with that
-band steering, has only been run against the fake devices.
+as one change. The device furthest from this machine is written to
+first, as with a VLAN. That can be an access point, which is then
+sending for a moment before the switches on the way carry its VLAN.
+
+One more interface on a radio makes the radio start again, and the
+device does not answer until it has. Koll waits up to 90 seconds for
+the answer, and as long again for the access point to show with its
+SSID, before it calls the device failed and leaves the rest alone.
+When every access point has the SSID already, the preview says there
+is nothing to change, and it has no Apply button.
+
+It has been run against Infix in QEMU with simulated radios, where a
+station got on the new SSID with the passphrase. A machine there has
+one radio. Two bands on one device, with roaming and band steering,
+has been run on three real access points with two radios each. The
+SSID came up on both bands in its VLAN, and clients roamed between the
+access points and were steered to 5 GHz.
 
 ## Unused ports
 
@@ -803,11 +832,14 @@ LLDP neighbors. With an older one, each device is added by address.
                         alarms, and whether its config is saved
     internal/topology   builds the map from what the devices report
     internal/vlan       the path between two ends and the config along it
+    internal/wifi       an SSID on several access points
     internal/project    the devices and the map layout, saved as JSON
     internal/server     the HTTP API for the UI, and everything that
                         acts on several devices at once
     internal/sim        fake devices, for the tests and -sim
     internal/qemu       real Infix virtual machines, for -qemu
+    internal/tui        the UI in a terminal, for -tui
+    internal/window     the window of -app
     web                 the UI, TypeScript with Cytoscape.js and xterm.js
 
 `make test` runs the tests against the fake devices.
