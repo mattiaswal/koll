@@ -43,6 +43,9 @@ type Info struct {
 	// the bridges have learned, each with the port it is behind. Empty
 	// for a device that does not let its MAC table be read.
 	Learned []Learned `json:"-"`
+	// Names is not sent to the page either. It is what the device
+	// knows hosts on its networks to be called, see Named.
+	Names []Named `json:"-"`
 	// Software is nil for a device that does not report it.
 	Software *Software `json:"software,omitempty"`
 	// Config is "saved" when the running config is the same as the
@@ -290,6 +293,62 @@ type Learned struct {
 	Port string `json:"port"`
 }
 
+// Named is a name a device knows for a host on one of its networks. A
+// DHCP server has the name the host asked with, by MAC address and by
+// the address it was given. mDNS has what the host calls itself, by
+// address only.
+type Named struct {
+	Name string `json:"name"`
+	MAC  string `json:"mac,omitempty"`
+	IP   string `json:"ip,omitempty"`
+}
+
+// named reads the names an Infix device knows: the leases of its DHCP
+// server and its table of mDNS neighbors. A device with neither has
+// none.
+func named(ctx context.Context, c *restconf.Client) []Named {
+	var out []Named
+	var dhcp struct {
+		Server struct {
+			Leases struct {
+				Lease []struct {
+					Address  string `json:"address"`
+					MAC      string `json:"phys-address"`
+					Hostname string `json:"hostname"`
+				} `json:"lease"`
+			} `json:"leases"`
+		} `json:"infix-dhcp-server:dhcp-server"`
+	}
+	if err := c.GetOper(ctx, "infix-dhcp-server:dhcp-server", &dhcp); err == nil {
+		for _, l := range dhcp.Server.Leases.Lease {
+			if l.Hostname != "" {
+				out = append(out, Named{Name: l.Hostname, MAC: NormMAC(l.MAC), IP: l.Address})
+			}
+		}
+	}
+	var mdns struct {
+		MDNS struct {
+			Neighbors struct {
+				Neighbor []struct {
+					Hostname string   `json:"hostname"`
+					Address  []string `json:"address"`
+				} `json:"neighbor"`
+			} `json:"neighbors"`
+		} `json:"infix-services:mdns"`
+	}
+	if err := c.GetOper(ctx, "infix-services:mdns", &mdns); err == nil {
+		for _, n := range mdns.MDNS.Neighbors.Neighbor {
+			name := strings.TrimSuffix(n.Hostname, ".local")
+			for _, a := range n.Address {
+				if name != "" {
+					out = append(out, Named{Name: name, IP: a})
+				}
+			}
+		}
+	}
+	return out
+}
+
 // learned reads the MAC table of bridge. Infix has it as an action,
 // since the table is not operational data. The addresses of the device
 // itself, the static ones and the group addresses are left out.
@@ -437,6 +496,7 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 				info.Learned = append(info.Learned, learned(ctx, c, i.Name)...)
 			}
 		}
+		info.Names = named(ctx, c)
 	}
 	// Optional. Without it only the addresses in use are known.
 	if conf, err := ConfiguredAddresses(ctx, c); err == nil {

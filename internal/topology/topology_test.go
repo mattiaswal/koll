@@ -491,6 +491,31 @@ func TestFoundWithoutLLDP(t *testing.T) {
 	}
 }
 
+// A found host is called what a DHCP server knows its MAC address as.
+// One the server does not know is called what it says over mDNS, on an
+// address it answers for. A lease for the address of another host does
+// not name it.
+func TestFoundIsNamed(t *testing.T) {
+	const m1, m2, m3 = "02:00:00:00:02:01", "02:00:00:00:02:02", "02:00:00:00:02:03"
+	a := &device.Info{
+		Hostname: "a", ChassisMAC: "02:00:00:00:00:0a",
+		Learned: []device.Learned{{MAC: m1, Port: "p1"}, {MAC: m2, Port: "p2"}, {MAC: m3, Port: "p3"}},
+		Heard:   []device.Heard{{IP: "10.0.0.1", MAC: m1}, {IP: "10.0.0.2", MAC: m2}, {IP: "10.0.0.3", MAC: m3}},
+		Names: []device.Named{
+			{Name: "tv", MAC: m1, IP: "10.0.0.1"},
+			{Name: "printer", IP: "10.0.0.2"},
+			{Name: "gone", MAC: "02:00:00:00:02:99", IP: "10.0.0.3"},
+		},
+	}
+	g := topology.Build([]topology.Device{{ID: "a", Info: a}})
+	for mac, want := range map[string]string{m1: "tv", m2: "printer", m3: "10.0.0.3"} {
+		i := slices.IndexFunc(g.Nodes, func(n topology.Node) bool { return n.MAC == mac })
+		if i < 0 || g.Nodes[i].Label != want {
+			t.Errorf("%s is not called %s: %+v", mac, want, g.Nodes)
+		}
+	}
+}
+
 // Two managed devices that are connected without the link being known
 // both have the address on a port. It is put on the port with the
 // fewest addresses behind it, and is named by the address it answers

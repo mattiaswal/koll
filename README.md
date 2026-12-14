@@ -451,14 +451,36 @@ to it, and those are left out. Reading the MAC table takes an Infix
 with the `get-forwarding-database` action. Without it only the wifi
 clients are found.
 
-Such a node is named by an IP address when a managed device has one for
-its MAC address in the ARP or neighbor table, and by the MAC address
-when not. Its place is not saved until it is moved, since a phone comes
-and goes. The password of a device is never tried on it.
+Such a node is named by its host name when an Infix device knows one.
+That is the name it asked a DHCP server on an Infix device with, or the
+name it gives itself over mDNS. Without a name it is named by an IP
+address when a managed device has one for its MAC address in the ARP or
+neighbor table, and by the MAC address when not. Its place is not saved until it is moved, since a phone comes
+and goes. Until then the hosts of one device are spread around it. What
+the link to such a node carries, the SSID, the signal and the VLAN, is
+shown when the node or the link is picked. The password of a device is
+never tried on it.
 
 Hide unmanaged, on the map, takes away everything that is not managed:
 these, and the LLDP neighbors too. Show unmanaged puts them back. The
 choice is kept in the browser.
+
+The field beside the button shows only a part of them. It takes words,
+and an unmanaged device stays on the map if it matches every one:
+
+    b8:27          a part of the MAC address, the name or an address
+    laser-IoT      a part of the SSID a client is on
+    access2        a part of the name of the device it was found on
+    vlan 77        on a port or an SSID in that VLAN
+    wifi           a wifi client, or wired for a host from a MAC table,
+                   or lldp for a neighbor
+    -vlan 77       a minus leaves out what matches the word
+
+So `wifi -vlan 77` is the wifi clients outside VLAN 77. The count beside
+the field says how many are shown. The VLAN is that of the port or SSID
+on the managed device, so everything behind a trunk port matches every
+VLAN on it. Finding a device with the search in the top bar clears the
+field if the device was filtered away.
 
 ### What is current and what is not
 

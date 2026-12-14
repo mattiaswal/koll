@@ -38,8 +38,10 @@ type quiet struct {
 }
 
 type Device struct {
-	Name  string
-	Ports []string
+	// leases and mdns are the names the device knows hosts by.
+	leases, mdns []obj
+	Name         string
+	Ports        []string
 	// NoNMDA makes the device answer 404 on /ds, like a server with
 	// RFC 8040 only.
 	NoNMDA bool
@@ -241,6 +243,17 @@ func (n *Network) Quiet(sw *Device, port string) string {
 	return h.chassisMAC()
 }
 
+// Lease makes d a DHCP server that has given the host with mac an
+// address, and has its name.
+func (d *Device) Lease(mac, ip, name string) {
+	d.leases = append(d.leases, obj{"address": ip, "phys-address": mac, "hostname": name, "expires": "never"})
+}
+
+// MDNS makes d have heard a host call itself name over mDNS, on ips.
+func (d *Device) MDNS(name string, ips ...string) {
+	d.mdns = append(d.mdns, obj{"hostname": name + ".local", "address": ips})
+}
+
 // Client puts a station that does not speak LLDP, such as a phone, on
 // the access point on ap. It gives the MAC address.
 func (n *Network) Client(ap *Device, ssid string) string {
@@ -419,7 +432,9 @@ func Lab() *Network {
 	n.Host("pc4", sw["access5"], "e5")
 	n.Host("printer1", sw["access5"], "e6")
 	// Two phones, which do not speak LLDP.
-	n.Client(sw["access4"], "backhaul")
+	// One phone has a lease from the core, and so a name. The other
+	// is only an address.
+	sw["core1"].Lease(n.Client(sw["access4"], "backhaul"), "10.0.0.150", "phone-kitchen")
 	n.Client(sw["access4"], "backhaul")
 	return n
 }
@@ -524,6 +539,16 @@ func (d *Device) oper(node string) (any, bool) {
 	}
 
 	switch node {
+	case "infix-dhcp-server:dhcp-server":
+		if d.leases == nil {
+			return nil, false
+		}
+		return obj{"leases": obj{"lease": d.leases}}, true
+	case "infix-services:mdns":
+		if d.mdns == nil {
+			return nil, false
+		}
+		return obj{"neighbors": obj{"neighbor": d.mdns}}, true
 	case "ietf-alarms:alarms", "ietf-alarms:alarms/alarm-list":
 		if !has("ietf-alarms") {
 			return nil, false

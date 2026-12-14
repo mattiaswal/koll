@@ -620,6 +620,13 @@ func Build(devs []Device) *Graph {
 				n.Label = strings.Trim(n.Address, "[]")
 			}
 		}
+		// A name says more still: the one it asked a DHCP server
+		// with, else the one it gives itself over mDNS.
+		if n.Found != "" {
+			if name := called(devs, n); name != "" {
+				n.Label = name
+			}
+		}
 		g.Nodes = append(g.Nodes, *n)
 	}
 
@@ -634,6 +641,31 @@ func Build(devs []Device) *Graph {
 		g.Links = append(g.Links, l)
 	}
 	return g
+}
+
+// called is the name the managed devices know a found node by. A name
+// for its MAC address is surer than one for an address it has, since an
+// address moves on to the next host.
+func called(devs []Device, n *Node) string {
+	byIP := ""
+	for _, d := range devs {
+		if d.Info == nil {
+			continue
+		}
+		for _, name := range d.Info.Names {
+			if name.MAC != "" && name.MAC == n.MAC {
+				return name.Name
+			}
+			if byIP == "" && name.IP != "" && slices.ContainsFunc(n.Addresses, func(a string) bool { return strings.Trim(a, "[]") == name.IP }) {
+				// A lease that names another MAC address is for
+				// whoever had the address before.
+				if name.MAC == "" {
+					byIP = name.Name
+				}
+			}
+		}
+	}
+	return byIP
 }
 
 // annotate fills in the VLANs of a link from the port at each end.
