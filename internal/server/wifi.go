@@ -64,7 +64,7 @@ func (s *Server) applyWifi(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "the plan has errors, nothing was applied")
 		return
 	}
-	results := wifi.Apply(writing(r), p, s.dial, req.Save)
+	results := wifi.Apply(writing(r), p, s.dial, req.Save, s.distances())
 	// The new interfaces are read at once, so the page that asked
 	// shows them.
 	s.ProbeAll(writing(r))

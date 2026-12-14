@@ -632,7 +632,7 @@ func (s *Server) applyVLAN(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "the plan has errors, nothing was applied")
 		return
 	}
-	reply(w, map[string]any{"plan": p, "results": vlan.Apply(writing(r), p, s.dial, req.Save)})
+	reply(w, map[string]any{"plan": p, "results": vlan.Apply(writing(r), p, s.dial, req.Save, s.distances())})
 }
 
 func reply(w http.ResponseWriter, v any) {

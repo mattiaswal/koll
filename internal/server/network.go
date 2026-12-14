@@ -160,14 +160,16 @@ func (s *Server) applyNetwork(w http.ResponseWriter, r *http.Request) {
 	}
 	// It stops at the first switch that fails. What went wrong there
 	// will most likely go wrong on the next one too, and a switch
-	// that was not written to has nothing to be put right.
-	results := []networkResult{}
+	// that was not written to has nothing to be put right. The switch
+	// furthest from this machine is written to first.
+	results := make([]networkResult, len(p.Devices))
 	stopped := false
-	for _, dp := range p.Devices {
+	for _, i := range vlan.FarFirst(s.distances(), len(p.Devices), func(i int) string { return p.Devices[i].Node }) {
+		dp := p.Devices[i]
 		res := networkResult{Node: dp.Node, Label: dp.Label, Status: "unchanged"}
 		if stopped {
 			res.Status = "skipped"
-			results = append(results, res)
+			results[i] = res
 			continue
 		}
 		if dp.Pending() {
@@ -193,7 +195,7 @@ func (s *Server) applyNetwork(w http.ResponseWriter, r *http.Request) {
 			}
 			cancel()
 		}
-		results = append(results, res)
+		results[i] = res
 	}
 	s.ProbeAll(writing(r))
 	reply(w, map[string]any{"plan": p, "results": results})

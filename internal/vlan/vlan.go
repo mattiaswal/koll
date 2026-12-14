@@ -519,14 +519,39 @@ func (dp *DevicePlan) Verify(ctx context.Context, c *restconf.Client, vid int) e
 	return verifyInfix(ctx, c, dp, vid)
 }
 
+// FarFirst gives the numbers 0 to n-1 in the order to write to the
+// devices in: the one furthest from this machine first. A change that
+// cuts a device off then does not take the ones behind it along before
+// they have had theirs. dist is how many links each device is away, and
+// node names device i. A device that is not in dist is not known to be
+// behind anything, and goes first. Devices that are as far away keep
+// their order.
+func FarFirst(dist map[string]int, n int, node func(i int) string) []int {
+	const unknown = 1 << 30
+	far := func(i int) int {
+		if d, ok := dist[node(i)]; ok {
+			return d
+		}
+		return unknown
+	}
+	order := make([]int, n)
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return far(b) - far(a) })
+	return order
+}
+
 // Apply writes the plan to running config, one switch at a time, and
 // stops at the first failure. Switches written before the failure keep
-// their change. With save, running is copied to startup on each switch
-// that was written.
-func Apply(ctx context.Context, p *Plan, dial Dial, save bool) []Outcome {
-	var out []Outcome
+// their change. The switches are written to in the order of FarFirst,
+// and the outcomes are given in the order of the plan. With save,
+// running is copied to startup on each switch that was written.
+func Apply(ctx context.Context, p *Plan, dial Dial, save bool, dist map[string]int) []Outcome {
+	out := make([]Outcome, len(p.Devices))
 	failed := !p.OK
-	for _, dp := range p.Devices {
+	for _, i := range FarFirst(dist, len(p.Devices), func(i int) string { return p.Devices[i].Node }) {
+		dp := p.Devices[i]
 		o := Outcome{Node: dp.Node, Label: dp.Label}
 		switch {
 		case failed:
@@ -555,7 +580,7 @@ func Apply(ctx context.Context, p *Plan, dial Dial, save bool) []Outcome {
 				}
 			}
 		}
-		out = append(out, o)
+		out[i] = o
 	}
 	return out
 }

@@ -1015,25 +1015,16 @@ func (dp *DevicePlan) verify(ctx context.Context, c *restconf.Client) error {
 }
 
 // Apply writes the plan to running config, one device at a time, and
-// stops at the first failure. The switches that carry the VLAN come
-// first, so an access point is not sending before its clients can get
-// anywhere. With save, running is copied to startup on each device that
-// was written.
-func Apply(ctx context.Context, p *Plan, dial vlan.Dial, save bool) []vlan.Outcome {
+// stops at the first failure. The devices are written to in the order
+// of vlan.FarFirst. An access point can then be sending for a moment
+// before the switches on the way carry its VLAN, which is better than
+// one that is never written to because a switch in front of it went
+// away. With save, running is copied to startup on each device that was
+// written.
+func Apply(ctx context.Context, p *Plan, dial vlan.Dial, save bool, dist map[string]int) []vlan.Outcome {
 	out := make([]vlan.Outcome, len(p.Devices))
-	var order []int
-	for i, dp := range p.Devices {
-		if !dp.AP {
-			order = append(order, i)
-		}
-	}
-	for i, dp := range p.Devices {
-		if dp.AP {
-			order = append(order, i)
-		}
-	}
 	failed := !p.OK
-	for _, i := range order {
+	for _, i := range vlan.FarFirst(dist, len(p.Devices), func(i int) string { return p.Devices[i].Node }) {
 		dp := p.Devices[i]
 		o := vlan.Outcome{Node: dp.Node, Label: dp.Label}
 		switch {

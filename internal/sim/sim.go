@@ -127,6 +127,7 @@ type Device struct {
 	sw       *software
 	accepted map[string]obj // config that was taken but not put into effect
 	puts     []time.Time    // when running was replaced as a whole
+	patched  time.Time      // when the interface config was last written to
 	startup  []byte         // last datastore written to startup
 	boot     []byte         // the config the device started with
 }
@@ -854,7 +855,15 @@ func listKey(o obj) string {
 
 // patchInterfaces merges a PATCH body into the running config. Like a
 // real server it refuses a bridge port whose bridge does not exist.
+// Patched is when the interface config was last written to.
+func (d *Device) Patched() time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.patched
+}
+
 func (d *Device) patchInterfaces(body []byte) error {
+	d.patched = time.Now()
 	var doc struct {
 		Interfaces struct {
 			Interface []obj `json:"interface"`
