@@ -11,7 +11,8 @@ export interface Interface {
   duplex?: string;
   stp?: string;
   vlans?: { vid: number; tagged: boolean }[];
-  wifi?: { mode: string; ssid?: string; bssid?: string; peers?: unknown[] };
+  // phy is the radio an access point is on, such as radio0.
+  wifi?: { mode: string; ssid?: string; phy?: string; bssid?: string; peers?: unknown[] };
   addresses?: string[];
   configured?: string[];
 }
@@ -44,6 +45,9 @@ export interface Info {
   // Set for a device with the alarm model, where the alarm of a port
   // can be shelved.
   hasAlarms?: boolean;
+  // The wifi radios. band is what a radio is set to, bands what it
+  // can do.
+  radios?: { name: string; band?: string; bands?: string[] }[];
 }
 
 export interface Alarm {
@@ -185,6 +189,54 @@ export interface NetworkResult {
 export const planNetwork = (r: NetworkRequest) => call<NetworkPlan>("POST", "/api/network/plan", r);
 export const applyNetwork = (r: NetworkRequest, save: boolean) =>
   call<{ plan: NetworkPlan; results: NetworkResult[] }>("POST", "/api/network/apply", { ...r, save });
+
+// WifiRequest asks for an SSID on the radios of nodes that are on one
+// of bands. vids is another VLAN than vid, for the devices that have
+// one.
+export interface WifiRequest {
+  ssid: string;
+  nodes: string[];
+  bands: string[];
+  // The interface to make for a band, by band.
+  names?: Record<string, string>;
+  passphrase?: string;
+  security?: string;
+  roaming: boolean;
+  steering: boolean;
+  vid?: number;
+  vids?: Record<string, number>;
+  uplink?: End;
+  // The uplink port carries the VLAN tagged, and is not an access port.
+  uplinkTagged?: boolean;
+  // Also on the links that are another way to the uplink.
+  redundant?: boolean;
+}
+
+export interface WifiDevicePlan {
+  node: string;
+  label: string;
+  // Set for a device that sends the SSID. The others carry its VLAN.
+  ap: boolean;
+  interfaces?: { name: string; radio: string; band: string; new?: boolean }[];
+  vid?: number;
+  changes: string[];
+  warnings?: string[];
+  error?: string;
+  dangerous?: boolean;
+}
+
+export interface WifiPlan {
+  ssid: string;
+  devices: WifiDevicePlan[];
+  links?: Link[];
+  warnings?: string[];
+  ok: boolean;
+  dangerous?: boolean;
+}
+
+export const planWifi = (r: WifiRequest) => call<WifiPlan>("POST", "/api/wifi/plan", r);
+export const applyWifi = (r: WifiRequest, save: boolean, confirm: boolean) =>
+  call<{ plan: WifiPlan; results: NetworkResult[] }>("POST", "/api/wifi/apply", { ...r, save, confirm });
 
 export interface AddressRequest {
   node: string;

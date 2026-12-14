@@ -43,6 +43,8 @@ Change the network:
 
 - A VLAN between two ports or two hosts, across any number of switches.
 - An IP network on a VLAN, with addresses handed out.
+- An SSID on several access points, on the bands you pick, in a VLAN
+  if it should have one.
 - IP addresses on single interfaces.
 - Switch off every port that is not in use.
 - Save running config to startup, on one device or all.
@@ -549,6 +551,48 @@ so that frames reach that interface. A switch that already has an
 address in the network keeps it. If one of the switches cannot be done,
 nothing is written to any of them.
 
+## A wifi network
+
+New SSID puts one wifi network on several access points. Give the SSID
+and the passphrase, and tick the bands and the access points. Every
+device with a wifi radio is offered. Each one gets an interface per
+band, on the radio that is set to that band, named `wifi0` and up
+unless you give a name for the band. A radio that is not set to any band and has
+nothing on it is set to the band that is asked for.
+
+The passphrase is put in the keystore of each device, and is not kept
+by Koll. For an SSID that a device already has, the passphrase can be
+left empty, and the one in use is kept. That is how an SSID gets one
+more band: type its name, tick the new band, and preview.
+
+Roaming turns on 802.11k, 802.11r and 802.11v, so that a client moves
+between the access points without logging in again. Band steering is
+offered when a device has the SSID on 2.4 GHz and on a higher band. It
+is the 2.4 GHz interface that steers, so adding 5 GHz to an SSID changes
+the 2.4 GHz interface that was there, and the preview says so.
+
+Without a VLAN the new interfaces become ports of the bridge the device
+has. With a VLAN they become access ports in it. An uplink is a port
+the VLAN is taken to from every access point, through the switches on
+the way, the same as a VLAN between two ends. On the uplink port the
+VLAN is tagged, or untagged if you say so. The VLAN takes the shortest
+way only, so it makes no loop and no spanning tree is turned on. Tick
+the redundant links to have it on every way there is, with spanning
+tree where that is a loop. Without an uplink the VLAN
+is only put on the access points. One access point can be given another
+VLAN than the others, in the field on its line.
+
+What Koll will not do is said in the preview, and then nothing can be
+applied: a device where the country code for wifi is not set, a radio
+that has a station or a mesh point on it, a bridge that filters on VLAN
+when no VLAN is given.
+
+The passphrase, the radio and the interfaces are written to a device
+as one change. It has been run against Infix in QEMU with simulated
+radios, where a station got on the new SSID with the passphrase. A
+machine there has one radio, so two bands on one device, and with that
+band steering, has only been run against the fake devices.
+
 ## Unused ports
 
 Disable unused ports reads every device again and lists the Ethernet
@@ -711,9 +755,10 @@ device was logged in to with. One console is open at a time.
 | Alarms | `ietf-alarms` |
 | Running and startup config | NMDA datastores, RFC 8527 |
 | Bridges, VLANs, VLAN interfaces, wifi | `infix-interfaces` |
+| Wifi radios, passphrases | `infix-hardware`, `ietf-keystore` |
 | Software and upgrade | `infix-system` |
 
-The last two rows are Infix's own models, and almost all configuration
+The rows with `infix-` models are Infix's own, and almost all configuration
 goes through them: how a port joins a bridge, how a VLAN is put on it,
 how a VLAN gets an interface with an address, and how software is
 installed. What Koll can configure without them is an IP address on an

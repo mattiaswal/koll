@@ -50,6 +50,17 @@ type Info struct {
 	// HasAlarms is set for a device with the alarm model, whether it
 	// has any alarms right now or not.
 	HasAlarms bool `json:"hasAlarms,omitempty"`
+	// Radios is the wifi radios of the device.
+	Radios []WifiRadio `json:"radios,omitempty"`
+}
+
+// WifiRadio is the hardware that wifi interfaces sit on. Band is the
+// one it is set to, such as 5GHz, and empty when it is not set. Bands
+// is the ones it can do.
+type WifiRadio struct {
+	Name  string   `json:"name"`
+	Band  string   `json:"band,omitempty"`
+	Bands []string `json:"bands,omitempty"`
 }
 
 type Interface struct {
@@ -151,6 +162,9 @@ type Wifi struct {
 	Mode string `json:"mode"`
 	// SSID is the network name, or the mesh ID of a mesh point.
 	SSID string `json:"ssid,omitempty"`
+	// Phy is the name of the radio the interface is on, such as
+	// radio0, when the device says.
+	Phy string `json:"phy,omitempty"`
 	// BSSID is the access point a station is on, empty when it is
 	// not connected.
 	BSSID string `json:"bssid,omitempty"`
@@ -200,7 +214,8 @@ func (ps wifiPeers) peers() []WifiPeer {
 }
 
 type wifiOper struct {
-	AP *struct {
+	Radio string `json:"radio"`
+	AP    *struct {
 		SSID     string `json:"ssid"`
 		Stations struct {
 			Station wifiPeers `json:"station"`
@@ -227,7 +242,7 @@ func (w *wifiOper) wifi() *Wifi {
 	case w == nil:
 		return nil
 	case w.AP != nil:
-		return &Wifi{Mode: "access-point", SSID: w.AP.SSID, Peers: w.AP.Stations.Station.peers()}
+		return &Wifi{Mode: "access-point", SSID: w.AP.SSID, Phy: w.Radio, Peers: w.AP.Stations.Station.peers()}
 	case w.Station != nil:
 		return &Wifi{Mode: "station", SSID: w.Station.SSID, BSSID: NormMAC(w.Station.BSSID), Radio: w.Station.radio()}
 	case w.Mesh != nil:
@@ -401,23 +416,42 @@ func Probe(ctx context.Context, c *restconf.Client) (*Info, error) {
 		var hw struct {
 			Hardware struct {
 				Component []struct {
+					Name   string `json:"name"`
 					Class  string `json:"class"`
 					Vendor string `json:"mfg-name"`
 					Model  string `json:"model-name"`
 					Serial string `json:"serial-num"`
 					MAC    string `json:"infix-hardware:phys-address"`
+					Radio  struct {
+						Band  string `json:"band"`
+						Bands []struct {
+							Name string `json:"name"`
+						} `json:"bands"`
+					} `json:"infix-hardware:wifi-radio"`
 				} `json:"component"`
 			} `json:"ietf-hardware:hardware"`
 		}
 		if err := c.GetOper(ctx, "ietf-hardware:hardware", &hw); err == nil {
+			chassis := false
 			for _, comp := range hw.Hardware.Component {
-				if shortIdentity(comp.Class) != "chassis" {
-					continue
+				switch shortIdentity(comp.Class) {
+				case "chassis":
+					if !chassis {
+						info.Vendor, info.Model, info.Serial = comp.Vendor, comp.Model, comp.Serial
+						info.ChassisMAC = NormMAC(comp.MAC)
+						chassis = true
+					}
+				case "wifi":
+					r := WifiRadio{Name: comp.Name, Band: comp.Radio.Band}
+					for _, b := range comp.Radio.Bands {
+						// Infix writes "5 GHz" here and "5GHz" where
+						// the band is set. The latter is used.
+						r.Bands = append(r.Bands, strings.ReplaceAll(b.Name, " ", ""))
+					}
+					info.Radios = append(info.Radios, r)
 				}
-				info.Vendor, info.Model, info.Serial = comp.Vendor, comp.Model, comp.Serial
-				info.ChassisMAC = NormMAC(comp.MAC)
-				break
 			}
+			sort.Slice(info.Radios, func(a, b int) bool { return natLess(info.Radios[a].Name, info.Radios[b].Name) })
 		}
 	}
 

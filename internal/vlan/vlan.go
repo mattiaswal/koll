@@ -100,6 +100,18 @@ type Dial func(node string) (*restconf.Client, error)
 //
 // The warnings are about redundant links that could not be included.
 func Route(g *topology.Graph, req Request) (hops []Hop, links []topology.Link, warnings []string, err error) {
+	return route(g, req, false)
+}
+
+// RouteNew is Route for an end B whose port is made by the same change
+// as the VLAN, such as the interface of a new access point, so it is
+// not on the device yet. The shortest path is found from A, so routes
+// from one A to several ends share their way and never make a loop.
+func RouteNew(g *topology.Graph, req Request) (hops []Hop, links []topology.Link, warnings []string, err error) {
+	return route(g, req, true)
+}
+
+func route(g *topology.Graph, req Request, fresh bool) (hops []Hop, links []topology.Link, warnings []string, err error) {
 	nodes := map[string]*topology.Node{}
 	for i := range g.Nodes {
 		nodes[g.Nodes[i].ID] = &g.Nodes[i]
@@ -115,7 +127,7 @@ func Route(g *topology.Graph, req Request) (hops []Hop, links []topology.Link, w
 		if n == nil || !n.Managed || n.Info == nil {
 			return nil, nil, nil, fmt.Errorf("%s is not a managed device that could be read", label(e.Node))
 		}
-		if !hasPort(n.Info, e.Port) {
+		if !(fresh && e == req.B) && !hasPort(n.Info, e.Port) {
 			return nil, nil, nil, fmt.Errorf("%s has no port %q", n.Label, e.Port)
 		}
 	}
@@ -250,14 +262,86 @@ func Route(g *topology.Graph, req Request) (hops []Hop, links []topology.Link, w
 		}
 		hops = append(hops, h)
 	}
-	// A network of switches with no loop in it has exactly one link
-	// fewer than it has switches. More links than that is a loop.
-	if len(links) > len(hops)-1 {
+	if Looped(links) {
 		for i := range hops {
 			hops[i].Loop = true
 		}
 	}
 	return hops, links, warnings, nil
+}
+
+// Looped reports whether the links make a loop that a bridge sees.
+//
+// Cables do when there are more of them than it takes to hold the
+// switches together. A mesh is another matter. A switch has one mesh
+// port however many peers it has, and the mesh finds its own way
+// between them, so three switches that all hear each other are no loop
+// to their bridges. A mesh is counted as one place that each of its
+// switches has one link to. It is a loop only together with something
+// else, such as a cable between two of its switches.
+func Looped(links []topology.Link) bool {
+	// What is joined: switches, and each mesh as a thing of its own.
+	parent := map[string]string{}
+	var find func(string) string
+	find = func(x string) string {
+		if parent[x] == "" {
+			parent[x] = x
+		}
+		if parent[x] != x {
+			parent[x] = find(parent[x])
+		}
+		return parent[x]
+	}
+	// A mesh is known by the ports that are on it. Ports that are
+	// peers are on the same one.
+	port := func(e topology.End) string { return "port " + e.Node + " " + e.Port }
+	for _, l := range links {
+		if l.Wifi != nil && l.Wifi.Kind == "mesh" {
+			parent[find(port(l.A))] = find(port(l.B))
+		}
+	}
+	type edge struct{ a, b string }
+	edges := map[edge]bool{}
+	wires := 0
+	for _, l := range links {
+		if l.Wifi != nil && l.Wifi.Kind == "mesh" {
+			for _, e := range []topology.End{l.A, l.B} {
+				edges[edge{"node " + e.Node, "mesh " + find(port(e))}] = true
+			}
+		} else {
+			wires++
+			wire := fmt.Sprint("wire ", wires)
+			edges[edge{"node " + l.A.Node, wire}] = true
+			edges[edge{"node " + l.B.Node, wire}] = true
+		}
+	}
+	// Each cable is a place too, with a link from each of its ends,
+	// which keeps two cables between the same switches apart. With
+	// no loop, joining what the links join never joins what is joined
+	// already.
+	group := map[string]string{}
+	var top func(string) string
+	top = func(x string) string {
+		if group[x] == "" {
+			group[x] = x
+		}
+		if group[x] != x {
+			group[x] = top(group[x])
+		}
+		return group[x]
+	}
+	keys := make([]edge, 0, len(edges))
+	for e := range edges {
+		keys = append(keys, e)
+	}
+	for _, e := range keys {
+		a, b := top(e.a), top(e.b)
+		if a == b {
+			return true
+		}
+		group[a] = b
+	}
+	return false
 }
 
 // between reports whether a link is on some way from a to b that visits
@@ -363,30 +447,76 @@ func Make(ctx context.Context, g *topology.Graph, req Request, dial Dial) (*Plan
 				}
 			}
 		}
-		driver := ""
-		for _, n := range g.Nodes {
-			if n.ID == h.Node {
-				dp.Label, driver = n.Label, n.Info.Driver
-			}
-		}
-		switch driver {
-		case device.DriverInfix:
-			c, err := dial(h.Node)
-			if err == nil {
-				err = planInfix(ctx, c, dp, req.VID)
-			}
-			if err != nil {
-				dp.Error = err.Error()
-			}
-		default:
-			dp.Error = fmt.Sprintf("no VLAN support for the %s driver yet", driver)
-		}
+		planHop(ctx, g, dp, req.VID, dial, nil)
 		if dp.Error != "" {
 			p.OK = false
 		}
 		p.Devices = append(p.Devices, dp)
 	}
 	return p, nil
+}
+
+// PlanHop reads one switch and works out what it takes to put the
+// ports of the hop in the VLAN. Nothing is written. fresh is the
+// interfaces the caller makes in the same change, by name, with the
+// type of each.
+func PlanHop(ctx context.Context, g *topology.Graph, h Hop, vid int, dial Dial, fresh map[string]string) *DevicePlan {
+	dp := &DevicePlan{Hop: h, Label: h.Node, Changes: []string{}}
+	planHop(ctx, g, dp, vid, dial, fresh)
+	return dp
+}
+
+func planHop(ctx context.Context, g *topology.Graph, dp *DevicePlan, vid int, dial Dial, fresh map[string]string) {
+	driver := ""
+	for _, n := range g.Nodes {
+		if n.ID == dp.Node {
+			dp.Label, driver = n.Label, n.Info.Driver
+		}
+	}
+	switch driver {
+	case device.DriverInfix:
+		c, err := dial(dp.Node)
+		if err == nil {
+			err = planInfix(ctx, c, dp, vid, fresh)
+		}
+		if err != nil {
+			dp.Error = err.Error()
+		}
+	default:
+		dp.Error = fmt.Sprintf("no VLAN support for the %s driver yet", driver)
+	}
+}
+
+// Edit is the interfaces the plan writes, as the list that goes in
+// ietf-interfaces, for a caller that sends them along with a change of
+// its own. It is nil when there is nothing to write.
+func (dp *DevicePlan) Edit() []map[string]any {
+	var doc struct {
+		Interfaces struct {
+			Interface []map[string]any `json:"interface"`
+		} `json:"ietf-interfaces:interfaces"`
+	}
+	if dp.patch == nil || json.Unmarshal(dp.patch, &doc) != nil {
+		return nil
+	}
+	return doc.Interfaces.Interface
+}
+
+// Write sends the plan of one switch and waits for it to show.
+func (dp *DevicePlan) Write(ctx context.Context, c *restconf.Client, vid int) error {
+	if dp.patch == nil {
+		return nil
+	}
+	if err := c.Patch(ctx, dp.path, dp.patch); err != nil {
+		return err
+	}
+	return verifyInfix(ctx, c, dp, vid)
+}
+
+// Verify checks that the ports of the plan are in the VLAN, for a
+// caller that wrote Edit itself.
+func (dp *DevicePlan) Verify(ctx context.Context, c *restconf.Client, vid int) error {
+	return verifyInfix(ctx, c, dp, vid)
 }
 
 // Apply writes the plan to running config, one switch at a time, and

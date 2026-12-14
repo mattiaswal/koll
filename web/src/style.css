@@ -241,17 +241,30 @@ tr.sub td { color: var(--muted); padding-left: 12px; border-bottom: 0; }
 td button { padding: 1px 8px; border-radius: 6px; }
 
 /* Something that is being done has a box of its own in the panel. */
-#vlanbox, #netbox, #addrbox, #unusedbox, .filebox {
+#vlanbox, #netbox, #wifibox, #addrbox, #unusedbox, .filebox {
   border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 14px; background: var(--bg);
 }
-:is(#vlanbox, #netbox, #addrbox, #unusedbox, .filebox) h2 { margin-bottom: 6px; }
-:is(#vlanbox, #netbox, #addrbox) ul { margin: 0 0 6px; padding-left: 18px; }
-:is(#vlanbox, #netbox, #addrbox, #unusedbox, .filebox) p { margin: 6px 0; }
-:is(#vlanbox, #netbox, #addrbox, #unusedbox) .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
-:is(#vlanbox, #netbox, #addrbox, #unusedbox) input[type=checkbox] { width: auto; }
+:is(#vlanbox, #netbox, #wifibox, #addrbox, #unusedbox, .filebox) h2 { margin-bottom: 6px; }
+:is(#vlanbox, #netbox, #wifibox, #addrbox) ul { margin: 0 0 6px; padding-left: 18px; }
+:is(#vlanbox, #netbox, #wifibox, #addrbox, #unusedbox, .filebox) p { margin: 6px 0; }
+:is(#vlanbox, #netbox, #wifibox, #addrbox, #unusedbox) .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+:is(#vlanbox, #netbox, #wifibox, #addrbox, #unusedbox) input[type=checkbox] { width: auto; }
 :is(#vlanbox, #netbox) input[type=number] { width: 110px; }
 #vlanbox label { display: block; margin-top: 8px; }
 #netbox label { display: block; }
+/* The SSID form: a name to the left of each field, and lists of things
+   to tick under a heading of their own. */
+#wifibox label { display: block; }
+#wifibox .field { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 4px 8px; margin-top: 6px; color: var(--muted); }
+#wifibox .field :is(input, select) { width: 100%; min-width: 0; color: var(--text); }
+#wifibox .field .pair { display: flex; gap: 6px; min-width: 0; }
+#wifibox h4 { margin: 10px 0 2px; font-size: 13px; font-weight: 500; color: var(--muted); }
+#wifibox .ap { display: flex; align-items: center; gap: 8px; }
+#wifibox .ap label { flex: 1; }
+#wifibox .ap input[type=number] { width: 104px; }
+#wifibox .ap input:not([type]) { width: 150px; }
+#wifibox .ap { min-height: 30px; }
+#wifibox .ap span { color: var(--muted); font-size: 13px; }
 #addrbox label { display: block; margin-top: 6px; }
 #unusedbox td { vertical-align: top; overflow-wrap: anywhere; }
 .addrform { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }

@@ -606,15 +606,17 @@ function render(t: api.Topology) {
 // between them once both ends are picked.
 function markPath() {
   cy.elements().removeClass("path");
-  if (!vlan) return;
-  for (const e of [vlan.a, vlan.b]) {
+  if (!vlan && !wifi?.plan) return;
+  for (const e of [vlan?.a, vlan?.b]) {
     if (!e) continue;
     cy.getElementById(e.node).addClass("path");
     const host = hostOf(e);
     if (host) cy.getElementById(host.node).union(cy.getElementById(host.edge)).addClass("path");
   }
-  const nodes = vlan.plan?.devices ?? vlan.route?.hops ?? [];
-  const links = vlan.plan?.links ?? vlan.route?.links ?? [];
+  // The plan of an SSID is shown the same way: its access points and
+  // the way its VLAN goes.
+  const nodes = [...(vlan?.plan?.devices ?? vlan?.route?.hops ?? []), ...(wifi?.plan?.devices ?? [])];
+  const links = [...(vlan?.plan?.links ?? vlan?.route?.links ?? []), ...(wifi?.plan?.links ?? [])];
   for (const d of nodes) cy.getElementById(d.node).addClass("path");
   const same = (x: api.End, y: api.End) => x.node === y.node && (x.port ?? "") === (y.port ?? "");
   topo.links.forEach((l, i) => {
@@ -1432,6 +1434,415 @@ function renderNet() {
   return box;
 }
 
+// wifi is the SSID being set up, or null. What is not touched follows
+// what is picked: the bands are the ones the radios are set to, and
+// roaming is on when there is more than one access point.
+interface WifiDraft {
+  ssid: string;
+  skip: Set<string>; // access points the user unticked
+  bands: Set<string> | null;
+  names: Record<string, string>; // the interface to make, by band
+  passphrase: string;
+  security: string;
+  roaming: boolean | null;
+  steering: boolean;
+  vid: string;
+  vids: Record<string, string>; // another VLAN, by access point
+  uplinkNode: string;
+  uplinkPort: string;
+  uplinkTagged: boolean;
+  redundant: boolean;
+  save: boolean;
+  confirm: boolean;
+  plan?: api.WifiPlan;
+  results?: api.NetworkResult[];
+  busy?: boolean;
+  error?: string;
+}
+let wifi: WifiDraft | null = null;
+
+const wifiBands = ["2.4GHz", "5GHz", "6GHz"];
+
+// radioNodes is the managed devices that have a wifi radio.
+function radioNodes() {
+  return topo.nodes.filter((n) => n.managed && n.info?.radios?.length);
+}
+
+// The bands a device can send on: what its radios are set to, and what
+// a radio that is not set to anything can do.
+function bandsOf(n: api.Node, setOnly = false) {
+  const out = new Set<string>();
+  for (const r of n.info?.radios ?? []) {
+    if (r.band) out.add(r.band);
+    else if (!setOnly) for (const b of r.bands ?? []) out.add(b);
+  }
+  return out;
+}
+
+// The bands a device has the SSID on already.
+function ssidBands(n: api.Node, ssid: string) {
+  const out = new Set<string>();
+  for (const i of n.info?.interfaces ?? []) {
+    if (i.wifi?.mode !== "access-point" || i.wifi.ssid !== ssid) continue;
+    const band = n.info?.radios?.find((r) => r.name === i.wifi!.phy)?.band;
+    if (band) out.add(band);
+  }
+  return out;
+}
+
+function wifiState(w: WifiDraft) {
+  const aps = radioNodes().filter((n) => !w.skip.has(n.id));
+  const can = wifiBands.filter((b) => aps.some((n) => bandsOf(n).has(b)));
+  const set = can.filter((b) => aps.some((n) => bandsOf(n, true).has(b)));
+  const bands = can.filter((b) => (w.bands ?? new Set(set.length ? set : can)).has(b));
+  const ssid = w.ssid.trim();
+  // Steering is between two bands of one device.
+  const steer = aps.some((n) => {
+    const on = new Set([...ssidBands(n, ssid), ...bands.filter((b) => bandsOf(n).has(b))]);
+    return on.has("2.4GHz") && on.size > 1;
+  });
+  const known = aps.length > 0 && aps.every((n) => ssidBands(n, ssid).size > 0);
+  return { aps, can, bands, steer, known, roaming: w.roaming ?? aps.length > 1 };
+}
+
+function wifiRequest(): api.WifiRequest | null {
+  const w = wifi;
+  if (!w) return null;
+  const st = wifiState(w);
+  const ssid = w.ssid.trim();
+  if (!ssid || !st.aps.length || !st.bands.length) return null;
+  const num = (text: string) => {
+    const v = Number(text);
+    return text !== "" && Number.isInteger(v) && v >= 1 && v <= 4094 ? v : null;
+  };
+  const req: api.WifiRequest = { ssid, nodes: st.aps.map((n) => n.id), bands: st.bands, roaming: st.roaming, steering: st.steer && w.steering };
+  for (const b of st.bands) {
+    const name = (w.names[b] ?? "").trim();
+    if (name) (req.names ??= {})[b] = name;
+  }
+  if (w.passphrase) req.passphrase = w.passphrase;
+  if (w.security) req.security = w.security;
+  if (w.vid !== "") {
+    const vid = num(w.vid);
+    if (vid === null) return null;
+    req.vid = vid;
+  }
+  for (const n of st.aps) {
+    const text = w.vids[n.id] ?? "";
+    if (text === "") continue;
+    const vid = num(text);
+    if (vid === null) return null;
+    if (vid !== req.vid) (req.vids ??= {})[n.id] = vid;
+  }
+  if (w.uplinkNode && w.uplinkPort && (req.vid || req.vids)) {
+    req.uplink = { node: w.uplinkNode, port: w.uplinkPort };
+    req.uplinkTagged = w.uplinkTagged;
+    req.redundant = w.redundant;
+  }
+  return req;
+}
+
+async function wifiCall(fn: (r: api.WifiRequest) => Promise<void>) {
+  const req = wifiRequest();
+  if (!wifi || !req) return;
+  wifi.busy = true;
+  wifi.error = undefined;
+  renderPanel();
+  try {
+    await fn(req);
+  } catch (e) {
+    if (wifi) wifi.error = e instanceof Error ? e.message : String(e);
+  }
+  if (wifi) wifi.busy = false;
+  markPath();
+  renderPanel();
+}
+
+function renderWifi() {
+  const w = wifi!;
+  const st = wifiState(w);
+  const box = el("div");
+  box.id = "wifibox";
+  box.append(el("h2", "New SSID"));
+
+  const previewBtn = el("button", "Preview");
+  const ready = () => wifiRequest() !== null && !w.busy;
+  // A plan is for what was asked. When that changes the plan goes.
+  // Typing redraws only when there is a plan to take away, so the
+  // field keeps the focus.
+  const changed = (keep?: string) => {
+    const had = !!(w.plan || w.results || w.error);
+    w.plan = w.results = w.error = undefined;
+    w.confirm = false;
+    if (!keep || had) {
+      markPath();
+      renderPanel();
+      if (keep) $<HTMLInputElement>(`#wifibox [name=${keep}]`).focus();
+    } else previewBtn.disabled = !ready();
+  };
+  const field = (label: string, ...inputs: HTMLElement[]) => {
+    const f = el("label", label, "field");
+    if (inputs.length === 1) f.append(inputs[0]);
+    else {
+      const pair = el("span", undefined, "pair");
+      pair.append(...inputs);
+      f.append(pair);
+    }
+    return f;
+  };
+  const text = (name: "ssid" | "passphrase" | "vid", placeholder: string) => {
+    const i = el("input");
+    i.name = name;
+    i.placeholder = placeholder;
+    i.value = w[name];
+    i.autocomplete = "off";
+    i.spellcheck = false;
+    i.oninput = () => {
+      w[name] = i.value;
+      changed(name);
+    };
+    i.onkeydown = (e) => {
+      if (e.key === "Enter" && ready()) previewBtn.click();
+    };
+    return i;
+  };
+  const tick = (label: string, on: boolean, set: (on: boolean) => void, cls?: string) => {
+    const l = el("label", undefined, cls);
+    const t = el("input");
+    t.type = "checkbox";
+    t.checked = on;
+    t.onchange = () => {
+      set(t.checked);
+      changed();
+    };
+    l.append(t, " " + label);
+    return l;
+  };
+
+  const all = radioNodes();
+  if (all.length === 0) {
+    box.append(el("p", "No device with a wifi radio is known.", "hint"));
+  } else {
+    // The SSIDs that are there can be picked, to put one on more
+    // access points or one more band.
+    const ssid = text("ssid", "Name of the network");
+    const names = el("datalist");
+    names.id = "ssids";
+    const known = new Set(all.flatMap((n) => (n.info?.interfaces ?? []).filter((i) => i.wifi?.mode === "access-point" && i.wifi.ssid).map((i) => i.wifi!.ssid!)));
+    for (const s of [...known].sort()) names.append(new Option(s));
+    ssid.setAttribute("list", "ssids");
+    // What depends on the SSID is drawn when it is typed in full.
+    ssid.onchange = () => renderPanel();
+    const pass = text("passphrase", st.known ? "Empty keeps the one in use" : "8 to 63 characters");
+    pass.type = "password";
+    const sec = el("select");
+    sec.name = "security";
+    for (const [value, label] of [
+      ["", st.known ? "As it is" : "Automatic"],
+      ["wpa2-wpa3-personal", "WPA2 and WPA3"],
+      ["wpa3-personal", "WPA3 only"],
+      ["wpa2-personal", "WPA2 only"],
+      ["open", "Open, no passphrase"],
+    ])
+      sec.append(new Option(label, value));
+    sec.value = w.security;
+    sec.onchange = () => {
+      w.security = sec.value;
+      changed();
+    };
+    box.append(names, field("SSID", ssid), field("Passphrase", pass), field("Security", sec));
+
+    // Each band is an interface of its own on a device, so each can
+    // be given its own name.
+    box.append(el("h4", "Bands, and the interface to make for each"));
+    for (const b of st.can) {
+      const row = el("div", undefined, "ap");
+      const on = st.bands.includes(b);
+      row.append(
+        tick(b.replace("GHz", " GHz"), on, (ticked) => {
+          w.bands = new Set(st.bands);
+          if (ticked) w.bands.add(b);
+          else w.bands.delete(b);
+        }),
+      );
+      if (on) {
+        const name = el("input");
+        name.name = `name-${b.replace(/\W/g, "")}`;
+        name.placeholder = "Next free wifiN";
+        name.title = `The interface for ${b.replace("GHz", " GHz")}. Where the name is taken, the next free one is used`;
+        name.autocomplete = "off";
+        name.spellcheck = false;
+        name.value = w.names[b] ?? "";
+        name.oninput = () => {
+          w.names[b] = name.value;
+          changed(name.name);
+        };
+        row.append(name);
+      }
+      box.append(row);
+    }
+
+    box.append(el("h4", "Access points"));
+    for (const n of all) {
+      const row = el("div", undefined, "ap");
+      const has = [...ssidBands(n, w.ssid.trim())];
+      const what = [...bandsOf(n)].sort().join(", ").replace(/GHz/g, " GHz") + (has.length ? `. Has it on ${has.join(", ").replace(/GHz/g, " GHz")}` : "");
+      const l = tick(n.label, !w.skip.has(n.id), (on) => (on ? w.skip.delete(n.id) : w.skip.add(n.id)));
+      l.append(el("span", " " + what));
+      row.append(l);
+      // Another VLAN than the others, for an access point that is
+      // somewhere the VLANs are different.
+      if (w.vid !== "" && !w.skip.has(n.id) && st.aps.length > 1) {
+        const own = el("input");
+        own.type = "number";
+        own.min = "1";
+        own.max = "4094";
+        own.name = `vid-${n.id}`;
+        own.placeholder = `VLAN ${w.vid}`;
+        own.title = "Another VLAN on this access point";
+        own.value = w.vids[n.id] ?? "";
+        own.oninput = () => {
+          w.vids[n.id] = own.value;
+          changed(own.name);
+        };
+        row.append(own);
+      }
+      box.append(row);
+    }
+
+    box.append(el("h4", "Clients"));
+    box.append(tick("Roam between the access points without logging in again", st.roaming, (on) => (w.roaming = on)));
+    if (st.steer) box.append(tick("Steer clients that can from 2.4 GHz to the higher band", w.steering, (on) => (w.steering = on)));
+
+    const vid = text("vid", "None, the bridge as it is");
+    vid.type = "number";
+    vid.min = "1";
+    vid.max = "4094";
+    // The uplink and the VLAN of each access point come with a VLAN.
+    vid.onchange = () => renderPanel();
+    box.append(field("VLAN", vid));
+    if (w.vid !== "") {
+      const node = el("select");
+      node.append(new Option("No uplink", ""));
+      for (const n of topo.nodes.filter((n) => n.managed && n.info)) node.append(new Option(n.label, n.id));
+      node.value = w.uplinkNode;
+      node.onchange = () => {
+        w.uplinkNode = node.value;
+        w.uplinkPort = "";
+        changed();
+      };
+      const port = el("select");
+      port.append(new Option("Port", ""));
+      const up = topo.nodes.find((n) => n.id === w.uplinkNode);
+      for (const p of up?.info?.interfaces ?? []) if (p.type === "ethernet") port.append(new Option(p.name));
+      port.value = w.uplinkPort;
+      port.disabled = !up;
+      port.onchange = () => {
+        w.uplinkPort = port.value;
+        changed();
+      };
+      box.append(field("Uplink", node, port));
+      // Tagged is for a port that has other VLANs too, as the one to
+      // a router usually has. Untagged makes it an access port.
+      if (up) {
+        const how = el("select");
+        how.append(new Option("Tagged", "tagged"), new Option("Untagged", "untagged"));
+        how.value = w.uplinkTagged ? "tagged" : "untagged";
+        how.onchange = () => {
+          w.uplinkTagged = how.value === "tagged";
+          changed();
+        };
+        box.append(field("On the uplink", how));
+        box.append(tick("Also on redundant links. Where they make a loop, spanning tree is turned on", w.redundant, (on) => (w.redundant = on), "hint"));
+      }
+      box.append(
+        el(
+          "p",
+          "The uplink is the port the VLAN is taken to from every access point, through the switches on the way. Without one the VLAN is only put on the access points. The clients are always untagged.",
+          "hint",
+        ),
+      );
+    }
+  }
+
+  if (w.busy) box.append(el("p", "Working…", "hint"));
+  if (w.error) box.append(el("p", w.error, "error"));
+
+  const actions = el("div", undefined, "row");
+  previewBtn.disabled = !ready();
+  previewBtn.onclick = () =>
+    wifiCall(async (req) => {
+      w.plan = w.results = undefined;
+      w.confirm = false;
+      w.plan = await api.planWifi(req);
+    });
+  actions.append(previewBtn);
+  if (w.plan) {
+    for (const d of w.plan.devices) {
+      const res = w.results?.find((r) => r.node === d.node);
+      const on = (d.interfaces ?? []).map((i) => `${i.name} ${i.band.replace("GHz", " GHz")}`).join(", ");
+      box.append(el("h3", d.label + (on ? `, ${on}` : d.ap ? "" : `, carries VLAN ${d.vid}`) + (res ? `: ${res.status}${res.saved ? ", saved" : ""}` : "")));
+      if (res?.error) box.append(el("p", res.error, "error"));
+      if (res?.saveError) box.append(el("p", `Not saved to startup: ${res.saveError}`, "error"));
+      if (d.error) box.append(el("p", d.error, "error"));
+      else if (d.changes.length === 0) box.append(el("p", "Nothing to change.", "hint"));
+      else {
+        const ul = el("ul");
+        for (const c of d.changes) ul.append(el("li", c));
+        box.append(ul);
+      }
+      for (const warning of d.warnings ?? []) box.append(el("p", warning, "warn"));
+    }
+    for (const warning of w.plan.warnings ?? []) box.append(el("p", warning, "warn"));
+    if (!w.results) {
+      if (!w.plan.ok) box.append(el("p", "Nothing can be applied until the errors above are gone.", "error"));
+      else if (w.plan.devices.some((d) => d.changes.length > 0)) {
+        const count = w.plan.devices.length;
+        const apply = el("button", `Apply to ${count} ${count === 1 ? "device" : "devices"}`);
+        const sure = () => !w.busy && (!w.plan?.dangerous || w.confirm);
+        apply.disabled = !sure();
+        apply.onclick = () =>
+          wifiCall(async (req) => {
+            const r = await api.applyWifi(req, w.save, w.confirm);
+            w.plan = r.plan;
+            w.results = r.results;
+            // The passphrase is on the devices now, and not kept here.
+            w.passphrase = "";
+            render(await api.getTopology());
+          });
+        if (w.plan.dangerous) {
+          const l = el("label");
+          const t = el("input");
+          t.type = "checkbox";
+          t.checked = w.confirm;
+          t.onchange = () => {
+            w.confirm = t.checked;
+            apply.disabled = !sure();
+          };
+          l.append(t, " I understand that this cuts the tool off from a device");
+          box.append(l);
+        }
+        const label = el("label");
+        const save = el("input");
+        save.type = "checkbox";
+        save.checked = w.save;
+        save.onchange = () => (w.save = save.checked);
+        label.append(save, " Save to startup");
+        actions.append(apply, label);
+      }
+    }
+  }
+  const close = el("button", "Close");
+  close.onclick = () => {
+    wifi = null;
+    markPath();
+    renderPanel();
+  };
+  actions.append(close);
+  box.append(actions);
+  return box;
+}
+
 // addr is the address change the user is looking at, or null.
 interface AddrDraft {
   req: api.AddressRequest;
@@ -2053,6 +2464,8 @@ function drawPanel() {
   panel.replaceChildren();
   drawViews();
   $("#vlan").hidden = vlan !== null;
+  // An SSID needs a device with a wifi radio to be on.
+  $("#ssid").hidden = radioNodes().length === 0 && !wifi;
   // What is picked can be put away, and found on the map from a list.
   const title = (text: string, id?: string) => {
     const t = el("div", undefined, "title");
@@ -2072,6 +2485,7 @@ function drawPanel() {
     return t;
   };
   if (net) panel.append(renderNet());
+  if (wifi) panel.append(renderWifi());
   if (addr) panel.append(renderAddr());
   if (unused) panel.append(renderUnused());
   if (upgradeBox) panel.append(upgradeBox);
@@ -2661,6 +3075,10 @@ $<HTMLButtonElement>("#backup").addEventListener("click", async (e) => {
     busy();
     btn.disabled = false;
   }
+});
+$("#ssid").addEventListener("click", () => {
+  wifi ??= { ssid: "", skip: new Set(), bands: null, names: {}, passphrase: "", security: "", roaming: null, steering: true, vid: "", vids: {}, uplinkNode: "", uplinkPort: "", uplinkTagged: true, redundant: false, save: false, confirm: false };
+  renderPanel();
 });
 $("#vlan").addEventListener("click", () => {
   vlan = { vid: "", save: false, shortest: false };

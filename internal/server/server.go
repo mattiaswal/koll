@@ -88,6 +88,8 @@ func New(proj *project.Project, ui fs.FS) *Server {
 	s.mux.HandleFunc("POST /api/vlan/route", s.routeVLAN)
 	s.mux.HandleFunc("POST /api/vlan/plan", s.planVLAN)
 	s.mux.HandleFunc("POST /api/vlan/apply", s.applyVLAN)
+	s.mux.HandleFunc("POST /api/wifi/plan", s.planWifi)
+	s.mux.HandleFunc("POST /api/wifi/apply", s.applyWifi)
 	s.mux.Handle("/", http.FileServerFS(ui))
 	return s
 }
@@ -564,31 +566,41 @@ func (s *Server) planVLAN(w http.ResponseWriter, r *http.Request) {
 // the address the tool reaches the switch on.
 func (s *Server) markDanger(p *vlan.Plan) {
 	for _, dp := range p.Devices {
-		d, ok := s.proj.Device(dp.Node)
-		own, isIP := hostOf(d.Address)
-		if !dp.FilterOn || !ok || !isIP {
+		if w := s.cutsOff(dp.Node, dp.Label, dp.Bridge, dp.FilterOn); w != "" {
+			dp.Dangerous, p.Dangerous = true, true
+			dp.Warnings = append(dp.Warnings, w)
+		}
+	}
+}
+
+// cutsOff gives the warning for a switch where VLAN filtering is
+// turned on, on the bridge that has the address the tool reaches the
+// switch on. It is empty when the tool is not cut off.
+func (s *Server) cutsOff(node, label, bridge string, filterOn bool) string {
+	d, ok := s.proj.Device(node)
+	own, isIP := hostOf(d.Address)
+	if !filterOn || !ok || !isIP {
+		return ""
+	}
+	s.mu.Lock()
+	info := s.probes[d.ID].info
+	s.mu.Unlock()
+	if info == nil {
+		return ""
+	}
+	for _, i := range info.Interfaces {
+		if i.Name != bridge {
 			continue
 		}
-		s.mu.Lock()
-		info := s.probes[d.ID].info
-		s.mu.Unlock()
-		if info == nil {
-			continue
-		}
-		for _, i := range info.Interfaces {
-			if i.Name != dp.Bridge {
-				continue
-			}
-			for _, a := range i.Addresses {
-				if pfx, err := netip.ParsePrefix(a); err == nil && pfx.Addr().Unmap() == own {
-					dp.Dangerous, p.Dangerous = true, true
-					dp.Warnings = append(dp.Warnings, fmt.Sprintf(
-						"The tool reaches %s on %s, which is on %s. This change cuts the tool off from it, and from what is only reached through it.",
-						dp.Label, own, dp.Bridge))
-				}
+		for _, a := range i.Addresses {
+			if pfx, err := netip.ParsePrefix(a); err == nil && pfx.Addr().Unmap() == own {
+				return fmt.Sprintf(
+					"The tool reaches %s on %s, which is on %s. This change cuts the tool off from it, and from what is only reached through it.",
+					label, own, bridge)
 			}
 		}
 	}
+	return ""
 }
 
 // applyVLAN plans again from what the switches have now, so a preview

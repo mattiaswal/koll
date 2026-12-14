@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -95,11 +96,17 @@ type Device struct {
 	// one the manager has no route to.
 	Advertise []string
 
-	index int
-	wifi  map[string]*radio // wifi ports by name
-	peers map[string]peer
-	srv   *httptest.Server
-	ssh   net.Listener
+	// Country is the regulatory domain of the radios, "00" when it
+	// is not set, as on a device out of the box.
+	Country string
+
+	index  int
+	wifi   map[string]*radio // wifi ports by name
+	radios map[string]*phy   // wifi radios by name
+	keys   map[string]obj    // symmetric keys in the keystore by name
+	peers  map[string]peer
+	srv    *httptest.Server
+	ssh    net.Listener
 
 	subMu sync.Mutex
 	subs  map[string]*subscription // streams that clients have asked for
@@ -128,6 +135,43 @@ type radio struct {
 	stations []*Device
 	mesh     bool
 	peers    []*Device
+}
+
+// phy is a wifi radio as hardware. band is what it is set to.
+type phy struct {
+	band  string
+	bands []string
+}
+
+// Radio gives the device a wifi radio that can do bands. It is set to
+// band, or to none when band is empty.
+func (d *Device) Radio(name, band string, bands ...string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.radios == nil {
+		d.radios = map[string]*phy{}
+	}
+	if d.Country == "" {
+		d.Country = "SE"
+	}
+	d.radios[name] = &phy{band: band, bands: bands}
+}
+
+// Keys is the names of the symmetric keys in the keystore.
+func (d *Device) Keys() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Sorted(maps.Keys(d.keys))
+}
+
+// RadioBand is the band a radio is set to.
+func (d *Device) RadioBand(name string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if r := d.radios[name]; r != nil {
+		return r.band
+	}
+	return ""
 }
 
 func New() *Network { return &Network{} }
@@ -260,6 +304,14 @@ func Lab() *Network {
 	sw["core2"].Alarms = map[string]string{"critical": "Power supply 2 failed"}
 	sw["dist2"].Alarms = map[string]string{"minor": "Software update available"}
 	sw["access1"].Alarms = map[string]string{"warning": "Temperature above normal"}
+
+	// Access points: three with a radio for each of two bands, and one
+	// whose only radio is not set up.
+	for _, name := range []string{"access1", "access3", "access5"} {
+		sw[name].Radio("radio0", "2.4GHz", "2.4GHz")
+		sw[name].Radio("radio1", "5GHz", "5GHz", "6GHz")
+	}
+	sw["access2"].Radio("radio0", "", "2.4GHz", "5GHz")
 
 	n.Host("pc1", sw["access1"], "e5")
 	n.Host("pc2", sw["access2"], "e5")
@@ -501,6 +553,15 @@ func (d *Device) oper(node string) (any, bool) {
 					o[k] = v
 				}
 			}
+			// An access point that was made in config.
+			if w, _ := c["infix-interfaces:wifi"].(obj); w != nil {
+				if ap, _ := w["access-point"].(obj); ap != nil {
+					o["infix-interfaces:wifi"] = obj{"radio": w["radio"], "access-point": obj{"ssid": ap["ssid"]}}
+				}
+				if bp, _ := c["infix-interfaces:bridge-port"].(obj); bp != nil {
+					o["infix-interfaces:bridge-port"] = obj{"bridge": bp["bridge"]}
+				}
+			}
 			ifs = append(ifs, o)
 		}
 		return obj{"interface": ifs}, true
@@ -509,14 +570,32 @@ func (d *Device) oper(node string) (any, bool) {
 		if !has("ietf-hardware") {
 			return nil, false
 		}
-		return obj{"component": []obj{{
+		comps := []obj{{
 			"name":                        "mainboard",
 			"class":                       "iana-hardware:chassis",
 			"mfg-name":                    "Simulated",
 			"model-name":                  fmt.Sprintf("sim-%dp", len(d.Ports)),
 			"serial-num":                  fmt.Sprintf("SIM%04d", d.index),
 			"infix-hardware:phys-address": d.chassisMAC(),
-		}}}, true
+		}}
+		for _, name := range slices.Sorted(maps.Keys(d.radios)) {
+			r := d.radios[name]
+			state := obj{"channel": "auto"}
+			if r.band != "" {
+				state["band"] = r.band
+			}
+			var bands []obj
+			for i, b := range r.bands {
+				bands = append(bands, obj{"band": fmt.Sprint(i + 1), "name": b})
+			}
+			state["bands"] = bands
+			comps = append(comps, obj{"name": name, "class": "infix-hardware:wifi", "infix-hardware:wifi-radio": state})
+		}
+		hw := obj{"component": comps}
+		if len(d.radios) > 0 {
+			hw["infix-hardware:wifi"] = obj{"country-code": d.Country}
+		}
+		return hw, true
 
 	case "ieee802-dot1ab-lldp:lldp":
 		if !has("ieee802-dot1ab-lldp") {
@@ -731,6 +810,154 @@ func (d *Device) patchInterfaces(body []byte) error {
 	return nil
 }
 
+// hardwareConfig is the radios as they are in the config. A country
+// code that is not set is not there, like any default.
+func (d *Device) hardwareConfig() obj {
+	if len(d.radios) == 0 {
+		return nil
+	}
+	var comps []obj
+	for _, name := range slices.Sorted(maps.Keys(d.radios)) {
+		c := obj{"name": name, "class": "infix-hardware:wifi"}
+		if b := d.radios[name].band; b != "" {
+			c["infix-hardware:wifi-radio"] = obj{"band": b}
+		}
+		comps = append(comps, c)
+	}
+	hw := obj{"component": comps}
+	if d.Country != "" && d.Country != "00" {
+		hw["infix-hardware:wifi"] = obj{"country-code": d.Country}
+	}
+	return hw
+}
+
+// patchRunning merges a PATCH of the whole running datastore: the
+// interfaces, the keystore and the radios, all or nothing. Like Infix
+// it refuses a wifi interface that its radio cannot carry.
+func (d *Device) patchRunning(body []byte) error {
+	var doc struct {
+		Interfaces json.RawMessage `json:"ietf-interfaces:interfaces"`
+		Keystore   struct {
+			Keys struct {
+				Key []obj `json:"symmetric-key"`
+			} `json:"symmetric-keys"`
+		} `json:"ietf-keystore:keystore"`
+		Hardware struct {
+			Component []struct {
+				Name  string `json:"name"`
+				Class string `json:"class"`
+				Radio *struct {
+					Band string `json:"band"`
+				} `json:"infix-hardware:wifi-radio"`
+			} `json:"component"`
+		} `json:"ietf-hardware:hardware"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return err
+	}
+	keys := maps.Clone(d.keys)
+	if keys == nil {
+		keys = map[string]obj{}
+	}
+	for _, k := range doc.Keystore.Keys.Key {
+		name, _ := k["name"].(string)
+		if name == "" || k["cleartext-symmetric-key"] == nil || k["key-format"] == nil {
+			return fmt.Errorf("a symmetric key needs a name, a format and the key")
+		}
+		keys[name] = k
+	}
+	bands := map[string]string{}
+	for name, r := range d.radios {
+		bands[name] = r.band
+	}
+	for _, c := range doc.Hardware.Component {
+		r := d.radios[c.Name]
+		if r == nil {
+			return fmt.Errorf("no hardware component %q", c.Name)
+		}
+		if c.Class != "infix-hardware:wifi" {
+			return fmt.Errorf("%s: a radio needs the class infix-hardware:wifi", c.Name)
+		}
+		if c.Radio != nil && c.Radio.Band != "" {
+			if !slices.Contains(r.bands, c.Radio.Band) {
+				return fmt.Errorf("%s cannot do %s", c.Name, c.Radio.Band)
+			}
+			bands[c.Name] = c.Radio.Band
+		}
+	}
+
+	old, accepted := d.ifcfg, d.accepted
+	if doc.Interfaces != nil {
+		raw, _ := json.Marshal(obj{"ietf-interfaces:interfaces": doc.Interfaces})
+		if err := d.patchInterfaces(raw); err != nil {
+			return err
+		}
+	}
+	next := d.ifcfg
+	if d.StuckDataplane {
+		next = d.accepted
+	}
+	if err := wifiCheck(next, bands, keys, d.Country); err != nil {
+		d.ifcfg, d.accepted = old, accepted
+		return err
+	}
+	d.keys = keys
+	for name, b := range bands {
+		d.radios[name].band = b
+	}
+	return nil
+}
+
+// wifiCheck is the rules of the Infix wifi model that a plan can break.
+func wifiCheck(ifs map[string]obj, bands map[string]string, keys map[string]obj, country string) error {
+	aps, others := map[string]bool{}, map[string]bool{}
+	for name, c := range ifs {
+		w, _ := c["infix-interfaces:wifi"].(obj)
+		if w == nil {
+			continue
+		}
+		if t, _ := c["type"].(string); t != "infix-if-type:wifi" {
+			return fmt.Errorf("%s: only a wifi interface has wifi settings", name)
+		}
+		radio, _ := w["radio"].(string)
+		band, ok := bands[radio]
+		if !ok {
+			return fmt.Errorf("%s: A Wi-Fi interface must reference a radio", name)
+		}
+		ap, _ := w["access-point"].(obj)
+		if ap == nil {
+			others[radio] = true
+			continue
+		}
+		aps[radio] = true
+		if band == "" {
+			return fmt.Errorf("%s: the radio of an access point needs a band", name)
+		}
+		if country == "" || country == "00" {
+			return fmt.Errorf("%s: an access point needs a country code", name)
+		}
+		if ssid, _ := ap["ssid"].(string); ssid == "" {
+			return fmt.Errorf("%s: an access point needs an SSID", name)
+		}
+		sec, _ := ap["security"].(obj)
+		mode, _ := sec["mode"].(string)
+		if mode != "open" {
+			secret, _ := sec["secret"].(string)
+			if keys[secret] == nil {
+				return fmt.Errorf("%s: no symmetric key %q in the keystore", name, secret)
+			}
+		} else if roam, _ := ap["roaming"].(obj); roam["dot11r"] != nil {
+			return fmt.Errorf("%s: 802.11r needs a secured network", name)
+		}
+	}
+	for radio := range aps {
+		if others[radio] {
+			return fmt.Errorf("%s cannot have an access point and a station or a mesh point", radio)
+		}
+	}
+	return nil
+}
+
 func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/.well-known/host-meta" {
 		w.Header().Set("Content-Type", "application/xrd+xml")
@@ -831,6 +1058,16 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(d.shelf) > 0 {
 			cfg["ietf-alarms:alarms"] = obj{"control": obj{"alarm-shelving": obj{"shelf": d.shelf}}}
 		}
+		if hw := d.hardwareConfig(); hw != nil {
+			cfg["ietf-hardware:hardware"] = hw
+		}
+		if len(d.keys) > 0 {
+			var keys []obj
+			for _, name := range slices.Sorted(maps.Keys(d.keys)) {
+				keys = append(keys, d.keys[name])
+			}
+			cfg["ietf-keystore:keystore"] = obj{"symmetric-keys": obj{"symmetric-key": keys}}
+		}
 		return cfg
 	}
 	w.Header().Set("Content-Type", "application/yang-data+json")
@@ -919,6 +1156,18 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			w.Write(d.boot)
 		}
+		return
+	case r.Method == http.MethodPatch && r.URL.Path == "/restconf/ds/ietf-datastores:running" && !d.NoNMDA:
+		if d.OnWrite != nil {
+			d.OnWrite()
+		}
+		body, _ := io.ReadAll(r.Body)
+		if err := d.patchRunning(body); err != nil {
+			fail(w, http.StatusBadRequest, "invalid-value", err.Error())
+			return
+		}
+		d.tell("/ietf-interfaces:interfaces/interface", true)
+		w.WriteHeader(http.StatusNoContent)
 		return
 	case r.Method == http.MethodPut && r.URL.Path == "/restconf/ds/ietf-datastores:startup" && !d.NoNMDA:
 		d.startup, _ = io.ReadAll(r.Body)

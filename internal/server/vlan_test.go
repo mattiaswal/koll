@@ -304,6 +304,34 @@ func TestVLANOverMesh(t *testing.T) {
 	}
 }
 
+// Three switches that all hear each other on a mesh look like a ring on
+// the map. To their bridges it is no loop, each has the one mesh port,
+// so spanning tree is left alone.
+func TestVLANOnMeshRingIsNoLoop(t *testing.T) {
+	n := sim.New()
+	a, b, c := n.Add("a", 4), n.Add("b", 4), n.Add("c", 4)
+	n.Mesh(a, b, "backbone")
+	n.Mesh(b, c, "backbone")
+	n.Mesh(c, a, "backbone")
+	s, n, ids := serve(t, n)
+
+	var plan vlan.Plan
+	req := redundant(ids, "a", "e1", "c", "e1", 10)
+	post(t, s, "/api/vlan/plan", req, &plan, 200)
+	if !plan.OK || len(plan.Links) != 3 {
+		t.Fatalf("plan: %+v", plan)
+	}
+	post(t, s, "/api/vlan/apply", req, nil, 200)
+	for _, name := range []string{"a", "b", "c"} {
+		if stp(dev(n, name)) {
+			t.Errorf("%s runs spanning tree, and the mesh is no loop", name)
+		}
+		if tagged, _ := vlanOf(dev(n, name), 10); !reflect.DeepEqual(tagged, []any{"mesh0"}) {
+			t.Errorf("%s: tagged %v, want mesh0", name, tagged)
+		}
+	}
+}
+
 // In the lab network the two far access switches are seven switches
 // apart, and the five between them all get the VLAN.
 func TestVLANLongPath(t *testing.T) {

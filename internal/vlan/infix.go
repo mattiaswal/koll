@@ -58,7 +58,7 @@ func isBridge(typ string) bool {
 // dp with the merge that puts the hop's ports in the VLAN. Infix keeps
 // VLANs on a bridge interface, as lists of tagged and untagged ports,
 // and each port names its bridge.
-func planInfix(ctx context.Context, c *restconf.Client, dp *DevicePlan, vid int) error {
+func planInfix(ctx context.Context, c *restconf.Client, dp *DevicePlan, vid int, fresh map[string]string) error {
 	var cfg struct {
 		Interfaces struct {
 			Interface []*infixIf `json:"interface"`
@@ -162,7 +162,9 @@ func planInfix(ctx context.Context, c *restconf.Client, dp *DevicePlan, vid int)
 
 		if len(port) > 0 {
 			entry := map[string]any{"name": p, "infix-interfaces:bridge-port": port}
-			if ifs[p] == nil {
+			if t := fresh[p]; t != "" {
+				entry["type"] = t
+			} else if ifs[p] == nil {
 				entry["type"] = "infix-if-type:ethernet"
 			}
 			patch = append(patch, entry)
